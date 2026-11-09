@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { validateBoard } from '../src/storage';
+import { cardMediaIds, rewritePictureRefs, validateBoard } from '../src/storage';
 import type { Board, BoardNode } from '../src/model';
 
 export interface DirectoryChoice { id: string; directory: string }
@@ -29,13 +29,24 @@ function text(value: unknown, name: string, limit = 4096) {
   return value;
 }
 
+const PICTURE_LINK = /(!\[[^\]\n]*\]\()((?:media|field-media):\/\/[^)\s]+)(\))/g;
+function pictureUrls(node: BoardNode): string[] {
+  return [...(node.data.pictures ?? []), ...Array.from(node.data.body.matchAll(PICTURE_LINK), match => match[2])];
+}
+function rewritePictures(board: Board, rewrite: (url: string) => string) {
+  for (const node of board.nodes) {
+    if (node.data.pictures) node.data.pictures = node.data.pictures.map(rewrite);
+    node.data.body = node.data.body.replace(PICTURE_LINK, (_all, start: string, url: string, end: string) => `${start}${rewrite(url)}${end}`);
+  }
+}
+
 /** Renderer paths are descriptive only. Every write resolves an ID granted by a native picker. */
 export class BoardStorage {
   private choices = new Map<string, string>();
   private locations = new Map<string, DirectoryChoice & { boardId: string }>();
   private saves: Promise<unknown> = Promise.resolve();
   private recoveries = new Map<string, { directory: string; manifestHash: string }>();
-  constructor(private registry: string, private nativeFile?: (node: BoardNode) => Promise<{ path: string; name: string; mime: string } | undefined>) {}
+  constructor(private registry: string, private nativeFile?: (node: BoardNode, sourceUrl?: string) => Promise<{ path: string; name: string; mime: string } | undefined>) {}
   async initialize() {
     try {
       const entries = JSON.parse(await fs.readFile(this.registry, 'utf8'));
@@ -70,8 +81,11 @@ export class BoardStorage {
       sources = new Map([...sources].map(([id, source]) => [mediaIds!.get(id)!, { file: source.file, entry: { ...source.entry, id: mediaIds!.get(id)! } }]));
       for (const node of clean.nodes) {
         if (node.data.mediaId) node.data.mediaId = mediaIds.get(node.data.mediaId)!;
+        node.data.body = rewritePictureRefs(node.data.body, mediaIds);
+        if (node.data.pictures) node.data.pictures = node.data.pictures.map(value => rewritePictureRefs(value, mediaIds!));
         if (node.data.url?.startsWith('media:')) node.data.url = `field-media://pending/${node.data.mediaId ?? mediaIds.get(this.nativeMediaId(node))!}`;
       }
+      rewritePictures(clean, url => url.startsWith('media:') ? `field-media://pending/${mediaIds!.get(this.nativePictureId(url))!}` : url);
     }
     const location = { id: randomUUID(), directory, boardId: clean.id };
     clean.storage = { id: location.id, directory }; delete clean.groupId;
@@ -120,12 +134,13 @@ export class BoardStorage {
     }
   }
   private rebindMedia(board: Board, id: string, mediaIds?: ReadonlyMap<string, string>) {
-    const rebind = (value: string | undefined) => {
-      if (!value?.startsWith('field-media:')) return value;
+    const rebind = (value: string) => {
+      if (!value.startsWith('field-media:')) return value;
       const mediaId = new URL(value).pathname.slice(1);
       return `field-media://${id}/${mediaIds?.get(mediaId) ?? mediaId}`;
     };
     for (const node of board.nodes) { if (node.data.url) node.data.url = rebind(node.data.url); if (node.data.poster) node.data.poster = rebind(node.data.poster); }
+    rewritePictures(board, rebind);
     if (board.cover) board.cover = rebind(board.cover);
   }
   private metadata(manifest: Manifest): FolderMediaMetadata[] { return manifest.media.map(({ file: _file, sha256: _sha, ...item }) => item); }
@@ -144,7 +159,7 @@ export class BoardStorage {
     const entry = fresh ?? await this.location(id); const board = validateBoard(input);
     if (board.id !== entry.boardId || board.storage?.id !== id || board.storage.directory !== entry.directory) throw new Error('存储位置与画布不一致。');
     if (!Array.isArray(media) || media.length > 500) throw new Error('素材列表无效。');
-    const referenced = new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []));
+    const referenced = new Set(board.nodes.flatMap(node => cardMediaIds(node.data)));
     const entries: MediaEntry[] = [];
     for (const item of media) {
       text(item.id, '素材 ID', 160); text(item.name, '素材名称', 500); text(item.createdAt, '素材时间', 80);
@@ -180,6 +195,7 @@ export class BoardStorage {
       if (!node.data.mediaId && node.data.url?.startsWith('media:')) node.data.url = `field-media://${id}/${this.nativeMediaId(node)}`;
       if (node.data.poster?.startsWith('media:')) delete node.data.poster;
     }
+    rewritePictures(board, url => url.startsWith('media:') ? `field-media://${id}/${this.nativePictureId(url)}` : url);
     const folderBoard = { ...board }; delete folderBoard.groupId;
     const manifest: Manifest = { format: 'field-folder', version: 1, savedAt: new Date().toISOString(), board: folderBoard, media: entries };
     const content = JSON.stringify(manifest, null, 2); if (Buffer.byteLength(content) > 20 * 1024 * 1024) throw new Error('画布文字与封面超过 20 MB，请拆分画布后保存到文件夹。');
@@ -191,8 +207,9 @@ export class BoardStorage {
     return board;
   }
   private nativeMediaId(node: BoardNode) { return `disk-${hash(`${node.data.nativeProjectId}:${node.data.nativeAssetId}`).slice(0, 32)}`; }
+  private nativePictureId(url: string) { return `disk-${hash(url).slice(0, 32)}`; }
   private folderUrls(board: Board): string[] {
-    return [...board.nodes.flatMap(node => [node.data.url, node.data.poster]), board.cover].filter((url): url is string => Boolean(url?.startsWith('field-media:')));
+    return [...board.nodes.flatMap(node => [node.data.url, node.data.poster, ...pictureUrls(node)]), board.cover].filter((url): url is string => Boolean(url?.startsWith('field-media:')));
   }
   private async sourceMedia(board: Board, media: StoredMedia[]): Promise<Map<string, SourceMedia>> {
     if (!Array.isArray(media) || media.length > 500) throw new Error('素材列表无效。');
@@ -211,13 +228,18 @@ export class BoardStorage {
       result.set(id, { entry: item, file: await this.verifiedMedia(source.directory, item) });
       origins.set(id, sourceId);
     };
-    for (const node of board.nodes) if (node.data.mediaId && !supplied.has(node.data.mediaId)) {
+    for (const mediaId of new Set(board.nodes.flatMap(node => cardMediaIds(node.data)))) if (!supplied.has(mediaId)) {
       if (!board.storage) throw new Error('本机画布缺少引用的素材，保存未完成。');
-      await append(node.data.mediaId, board.storage.id);
+      await append(mediaId, board.storage.id);
     }
     for (const rawUrl of this.folderUrls(board)) { const url = new URL(rawUrl); await append(url.pathname.slice(1), url.hostname); }
-    for (const node of board.nodes) if (!node.data.mediaId && node.data.url?.startsWith('media:')) {
-      const mediaId = this.nativeMediaId(node); if (result.has(mediaId)) continue;
+    const nativeReferences: { node: BoardNode; mediaId: string; url?: string }[] = [];
+    for (const node of board.nodes) {
+      if (!node.data.mediaId && node.data.url?.startsWith('media:')) nativeReferences.push({ node, mediaId: this.nativeMediaId(node) });
+      for (const url of pictureUrls(node)) if (url.startsWith('media:')) nativeReferences.push({ node, mediaId: this.nativePictureId(url), url });
+    }
+    for (const { node, mediaId, url } of nativeReferences) {
+      if (result.has(mediaId)) continue;
       if (board.storage) {
         // A previous independent folder copy remains authoritative when its
         // original library has moved. Hash it once per asset, not once per card.
@@ -231,7 +253,7 @@ export class BoardStorage {
           if (file) { result.set(mediaId, { entry: stored, file }); continue; }
         }
       }
-      const native = await this.nativeFile?.(node); if (!native) throw new Error(`“${node.data.title}”的原视频无法访问，且本机副本缺失或损坏，画布文件尚未更新。`);
+      const native = await this.nativeFile?.(node, url); if (!native) throw new Error(`“${node.data.title}”的原素材无法访问，且本机副本缺失或损坏，画布文件尚未更新。`);
       if (!types[native.mime]) throw new Error('这种素材格式不能存进本机画布。');
       text(native.name, '素材名称', 500);
       const stat = await fs.stat(native.path); if (!stat.isFile() || stat.size < 1) throw new Error('素材文件是空的，或者不是文件。');
@@ -276,11 +298,12 @@ export class BoardStorage {
     if (!manifest || typeof manifest !== 'object') throw new Error('不支持的本机画布格式。');
     if (manifest.format !== 'field-folder' || manifest.version !== 1 || !Array.isArray(manifest.media) || manifest.media.length > 500) throw new Error('不支持的本机画布格式。');
     const board = validateBoard(manifest.board);
+    if (board.nodes.some(node => pictureUrls(node).some(url => url.startsWith('media:')))) throw new Error('旧画布目录仍依赖原素材库，请回原工作区重新导出完整副本。');
     if (typeof manifest.savedAt !== 'string' || !Number.isFinite(Date.parse(manifest.savedAt))) throw new Error('画布保存时间无效。');
     if (new Set(manifest.media.map(item => item.id)).size !== manifest.media.length || new Set(manifest.media.map(item => item.file)).size !== manifest.media.length) throw new Error('画布素材记录有重复身份。');
     for (const item of manifest.media) { text(item.id, '素材 ID', 160); text(item.name, '素材名称', 500); text(item.createdAt, '素材时间', 80); }
     for (const item of manifest.media) if (!/^media\/[a-z0-9-]+\.(png|jpg|webp|gif|avif|mp4|webm|mov|ogv|m4v)$/.test(item.file) || !Number.isSafeInteger(item.size) || item.size < 1 || !/^[a-f0-9]{64}$/.test(item.sha256) || !types[item.mime]) throw new Error('画布素材记录无效。');
-    const references = new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []));
+    const references = new Set(board.nodes.flatMap(node => cardMediaIds(node.data)));
     for (const rawUrl of this.folderUrls(board)) { const url = new URL(rawUrl); if (url.hostname !== board.storage?.id) throw new Error('本机视频引用了其他画布目录。'); references.add(url.pathname.slice(1)); }
     if (manifest.media.length !== references.size || [...references].some(id => !manifest.media.some(item => item.id === id))) throw new Error('画布缺少引用的素材或存在多余的素材记录。');
     return { ...manifest, board };

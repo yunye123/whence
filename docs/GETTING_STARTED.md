@@ -2,7 +2,7 @@
 
 [English](GETTING_STARTED.en.md) · [返回介绍](../README.md)
 
-本指南适用于 **0.2.0**。应用界面为简体中文。Windows 11 已有源码运行验证；macOS、Linux 以及全新机器上的视频下载与自动转写流程暂未验证。安装包由 GitHub Actions 生成，没有代码签名。
+本指南适用于 **0.2.0 安装包测试版，尚未正式发布**。应用界面为简体中文。已有的 Windows 11 源码运行记录属于[历史版本验证](VALIDATION.md)；0.2.0 的 Windows x64、macOS Intel 和 Apple 芯片安装与首次启动仍需分别验收。Linux 和全新机器上的高级媒体流程暂未验证。
 
 ## 1. 准备与启动
 
@@ -37,43 +37,67 @@ npm test
 
 测试中的浏览器契约检查在未设置 `FIELD_TEST_CHANNEL` 时使用 Playwright 自带的 Chromium；设置该变量后仍走指定通道。执行 `npm run build` 后，可运行 `npm run test:e2e` 完成桌面核心流程检查：它会打开独立测试窗口，在忽略的 `studio/output/` 内保存临时资料与报告，并使用本机端口 5198。
 
-用源码运行时，日常资料仍保存在 `studio/.native-profile/`，不会提交到 Git，也不会因为安装包的产品名是「来处」而改到别处。`npm start` 和 `npm run dev` 都是这条路径。迁移电脑或更新源码前请导出备份。首次构建后也可双击根目录的 `Start Whence.cmd`，那仍是源码启动，不是安装包。
+`npm start` 和 `npm run dev` 默认把日常资料保存在 `studio/.native-profile/`。可通过启动参数 `--user-data` 指定其他目录，例如 `npm start -- --user-data /path/to/profile`。迁移电脑或替换源码目录前请导出备份。首次构建后也可双击根目录的 `Start Whence.cmd`，它仍从源码目录启动应用。
 
 ### 未签名安装包
 
-生成安装包的命令是：
+本节介绍 `npm run dist` 生成的 NSIS / dmg 测试包。这些包包含基础画布应用，不附带 Python、FFmpeg、OCR 运行环境或语音模型。需要自带这些工具的 Windows 文件夹时，见下文的 [Windows 目录包](#windows-目录包)。
+
+在 Windows 或 macOS 的源码根目录运行：
 
 ```sh
 npm run dist
 ```
 
-它会先执行与 `npm run build` 相同的构建，再打包。
+它会先构建应用，再在 `release/` 生成对应系统的文件：
 
-| 系统 | 产物 |
+| 制作系统 | 产物 |
 | --- | --- |
-| Windows | NSIS 安装包，只有 x64：`whence-0.2.0-win-x64.exe` |
-| macOS | 两份 dmg：`whence-0.2.0-mac-x64.dmg`（Intel）和 `whence-0.2.0-mac-arm64.dmg`（Apple 芯片） |
-| Linux | 打不出这两种安装包。请下载下面的 Actions 产物。不要用 Wine 做一个 Mac 包。 |
+| Windows | NSIS 安装包，仅 x64：`whence-0.2.0-win-x64.exe` |
+| macOS | `whence-0.2.0-mac-x64.dmg`（Intel）与 `whence-0.2.0-mac-arm64.dmg`（Apple 芯片） |
+| Linux | 不能通过此命令生成上述安装包；须在对应系统制作，或下载 Actions 产物。 |
 
-这些包没有 Windows 证书，也没有 Apple 公证或 Developer ID，没有应用内自动更新。仓库里的 `v0.1.0` 标签保持不动；0.2.0 不另打 git tag。安装包不在 GitHub Release 上，而在 Actions 的构建产物里。
+安装包没有受信任的 Windows 代码签名、Apple Developer ID 或 Apple 公证，也没有应用内自动更新。当前 0.2.0 用于测试，尚无正式版本发布；已有的 `v0.1.0` 标签与历史发布保持不变。
 
-下载：
+下载与核对：
 
-1. 打开 <https://github.com/yunye123/whence/actions>，进入名为 Build and test 的工作流。
-2. 打开一次对应提交的运行。Pull request 页面的检查项也可以点进去。
-3. 在页面底部的 Artifacts 里下载 `whence-windows` 或 `whence-macos`，解压后得到上表里的文件。
+1. 打开 [GitHub Actions](https://github.com/yunye123/whence/actions)，进入 **Build and test** 工作流中对应提交的运行。
+2. 核对提交 SHA、运行结果，以及 `package-windows`、`package-macos` 任务。普通分支的 push 运行可能跳过打包，不能只看整体绿色状态。
+3. 从该运行的 Artifacts 下载 `whence-windows` 或 `whence-macos`，解压并核对上表中的版本与架构。两种 Mac 文件放在同一个 artifact 中。旧提交的产物只代表旧代码。
+4. 测试前记录提交 SHA、运行编号、文件名和文件校验值。构建成功只说明文件已生成，安装与首次启动仍需实机验证。
 
-安装之后，程序显示名称是「来处」。磁盘镜像里的应用也叫「来处」。
+**macOS 首次启动：** 下载适合芯片的 dmg，将「来处.app」拖入“应用程序”后再启动。若系统因开发者未验证而拦截，确认文件来源与完整性后，可按 [Apple 的说明](https://support.apple.com/en-us/102445)，在尝试打开之后进入“系统设置 → 隐私与安全性”，选择“仍要打开 / Open Anyway”，再确认。不同 macOS 版本的按钮可能不同，受管理的电脑也可能禁止例外。若提示文件损坏、恶意软件或没有可用的打开选项，保留提示并停止验收，重新核查文件或向维护者报告；不把关闭系统防护作为安装步骤。
 
-Mac 第一次打开：不要只双击。在「来处」上按住 Control 点按（或右键），选择「打开」，再在对话框里确认打开。系统会提示无法验证开发者，因为这个包没有公证。确认过一次之后，以后可以双击打开。
+**Windows 首次启动：** 安装或启动时可能出现 SmartScreen 的“Windows 已保护你的电脑”。核对来源后，只有在系统提供选项时，才可选择“更多信息 → 仍要运行”。[组织策略可能禁止继续](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/available-settings)，这类机器不能承诺可安装。请记录实际提示与结果。
 
-Windows SmartScreen：安装或第一次运行时，可能出现「Windows 已保护你的电脑」。选择「更多信息」，再选择「仍要运行」。这是因为安装包没有证书。只在你信任从上述 Actions 下载的文件时继续。
+### 资料目录与旧数据迁移
 
-安装包的资料不在 `studio/.native-profile/`。它单独放在名为 `whence` 的用户数据目录：Windows 是 `%APPDATA%\whence`，macOS 是 `~/Library/Application Support/whence`。两套资料不会合并。`field`、`field://` 和浏览器里的 IndexedDB 名 `field-creator-workspace` 都没有改。
+三种启动方式各自使用资料目录，默认不会合并：
+
+| 启动方式 | 默认资料目录 |
+| --- | --- |
+| 源码 `npm start` / `npm run dev` | 仓库内 `studio/.native-profile/` |
+| NSIS / dmg 安装后的「来处」 | Windows：`%APPDATA%\whence`；macOS：`~/Library/Application Support/whence` |
+| Windows 目录包的「启动来处.cmd」 | 目录包内 `profile/` |
+
+直接启动 NSIS / dmg 安装后的程序时，可用 `CANVAS_USER_DATA` 显式指定其他资料目录。源码启动器使用自己的 `--user-data` 参数；Windows 目录包的启动脚本明确指定包内 `profile/`。请先确认使用的入口，不要假设设置同一个环境变量就会改变所有入口的行为。
+
+`field`、`field://`、`.field.json` 与 IndexedDB 名 `field-creator-workspace` 保持兼容。目录和页面来源也影响浏览器存储的可见性，因此保留这些标识不代表复制一个数据库文件就能完成迁移。
+
+安装版和 Windows 目录包在资料目录的 `desktop-origin.json` 中保存本机页面地址的端口，重启和升级时复用。备份整个资料目录时必须保留此文件，不要删除它或只复制 `IndexedDB/`。端口被占用、地址记录损坏，或已有数据库却缺少地址记录时，应用会停止启动并保留资料；恢复完整备份或关闭占用端口的程序后再试。旧测试包若使用 `file://` 页面，其数据库不会自动迁入新的本机地址，应先在旧版本完成可重开的导出，再导入独立的新资料目录。
+
+迁移时：
+
+1. 在旧版本中等待保存完成，逐张导出需要保留的画布。小画布可用“便携画布文件”；有大视频时用“另存完整画布目录”。确认导出完成后退出旧程序，另存一份旧资料目录备份。
+2. 启动新版本，使用独立的新资料目录，导入或打开导出的画布。不要让两个程序同时写同一份资料。
+3. 核对笔记、文稿及保存版本、摘录来源、图片、视频与时间点。退出再打开新版本，确认内容和媒体仍可读取；通过后再处理旧副本。
+4. 在新环境重新配置翻译密钥和“本机工具”。密钥受系统加密保护，工具路径属于原电脑；画布导出不迁移这些设置，直接复制资料目录也不保证跨机可用。
+
+卸载、替换安装目录或切换电脑前先完成上述备份。安装后第一次显示空画布时，先核对资料目录，不要覆盖旧资料。
+
+如果旧版导出的目录缺少图片文件，修复版会拒绝把它当成完整画布打开。请保留原资料，回到原工作区重新建立并核对备份；已经缺失的素材无法从一个空引用中恢复。
 
 Electron 下载失败时，网络恢复后运行 `npm run runtime:install` 重试。使用网络代理时，需让终端的 Node.js 进程也能访问 GitHub。
-
-测试通过不代表所有视频站点、硬件环境或操作系统都已验证。
 
 ## 2. 从一块示例画布开始
 
@@ -115,6 +139,14 @@ Electron 下载失败时，网络恢复后运行 `npm run runtime:install` 重�
 
 导出后确认成功提示，并打开文件检查。用于备份的画布应重新打开一次，确认文字和关键素材可读取。不要只凭生成了文件名就认定备份完整。清除应用或浏览器数据前，先确认已有可用副本。
 
+## Windows 目录包
+
+已有的 `npm run package:win` 继续保留。它在 Windows 上构建来处，并把 Python、FFmpeg、语音模型和识图组件放入 `output/windows-setup/来处/`。制作前需准备 Node.js 24、依赖下载网络，以及 `%USERPROFILE%\.cache\faster-whisper\large-v3` 中可用的模型文件；该模型约 3 GB。这条命令生成可整体移动的文件夹，与 `npm run dist` 的 NSIS 安装器分别测试。
+
+把整个文件夹交给测试者。双击「安装并检查.cmd」会检查程序、语音转文字和识图，并在没有旧图标时创建桌面快捷方式。翻译接口密钥可稍后填写。通过「启动来处.cmd」启动时，画布保存在包内 `profile/`。
+
+重新制作前，若输出目录的 `profile/` 已有内容，脚本会停止。请先关闭来处，导出并核对备份，再把整个旧的「来处」文件夹移到其他位置；不要直接清空 `profile/`。制作时的自检不替代目标电脑上的安装、媒体功能和重启恢复验收。
+
 ## 可选：视频下载与本机转写
 
 基础笔记、写作和画布整理不要求 Python。视频链接下载与自动语音识别需要额外工具，并从桌面入口使用。
@@ -127,7 +159,7 @@ Electron 下载失败时，网络恢复后运行 `npm run runtime:install` 重�
 | FFmpeg 与 ffprobe | 媒体处理及信息读取，两个程序都需要。 |
 | 本地 Whisper 模型 | 提供转写所需的模型文件；不包含在源码仓库中。 |
 
-Python 包必须安装在应用实际使用的 Python 环境中。当前媒体工具支持通过以下环境变量指定位置；在启动应用前设置，修改后重新启动：
+Python 包必须安装在应用实际使用的 Python 环境中。位置在侧栏「本机工具」里填写，保存后立刻生效，不用重新启动。某一项留空时，才使用下面的环境变量；环境变量也没有时，才用这台电脑的默认位置。环境变量要在启动前设置：
 
 | 变量 | 指向的内容 |
 | --- | --- |
@@ -136,23 +168,25 @@ Python 包必须安装在应用实际使用的 Python 环境中。当前媒体�
 | `CANVAS_FFPROBE` | ffprobe 可执行文件。 |
 | `CANVAS_MODEL` | 兼容 `faster-whisper` 的本地模型目录。 |
 
-未设置这些变量时，Windows 仍用 AppData 中的 Python 3.12、FFmpeg 和 ffprobe；macOS 与 Linux 默认是 `python3`、`ffmpeg`、`ffprobe`。模型目录一律是 `~/.cache/faster-whisper/large-v3`。非 Windows 因此不再被写死的 `.exe` 路径挡住；这不表示视频下载或转写已在 macOS、Linux 上验收。
+源码或 NSIS / dmg 未配置“本机工具”、上述变量及 `CANVAS_RUNTIME` 时，Windows 使用 AppData 中的 Python 3.12、FFmpeg 和 ffprobe；macOS 与 Linux 默认是 `python3`、`ffmpeg`、`ffprobe`，模型目录默认是 `~/.cache/faster-whisper/large-v3`。Windows 目录包使用包内 `runtime/`。非 Windows 因此不再被写死的 `.exe` 路径挡住；这不表示视频下载或转写已在 macOS、Linux 上验收。
 
-这些依赖需要单独安装和配置，`npm ci` 不会安装 Python 工具或下载模型。模型大小、运行速度和可用计算设备取决于实际环境。本流程尚未在全新机器上完成端到端验证。
+源码和 NSIS / dmg 测试包需要单独安装、配置这些依赖，`npm ci` 不会安装 Python 工具或下载模型；Windows 目录包使用随包提供的组件。模型大小、运行速度和可用计算设备取决于实际环境。本流程尚未在全新机器上完成端到端验证。
 
 配置就绪后，可从“导入 → 视频链接”提交链接，再按界面提示下载并提取逐字稿。自动识别文字需要校对；也可以使用已有字幕进行整理。下载需要访问视频站点，站点登录、访问限制、过期或删除的内容均可能导致失败，不保证所有站点可用。下载失败时，先保留来源链接，再查看任务卡给出的原因。
 
 ## 可选：把英语译成中文
 
-笔记、摘录、文稿和视频逐字稿里的英语，可以在桌面版译成简体中文。原文留在原来的位置，译文写在同一张卡片或同一句字幕上，不会另建一份存储。浏览器里打开时没有这条能力。
+笔记、摘录、文稿和视频逐字稿里的英语，可以在桌面版译成简体中文。原文留在原来的位置，译文写在同一张卡片或同一句字幕上，不会另建一份存储。浏览器里打开时没有这条能力。逐字稿译好以后，可以在「原文」和「中文稿」之间切换，打开时停在中文稿。把逐字稿摘到画布时优先用中文；某一句还没有译文时仍用原文。
 
-只有配置了接口密钥之后，桌面版才会把待译文字发给外部接口。来处没有内置账户，也不会把密钥写进画布或源码。在启动桌面版之前设置环境变量，修改后重新启动：
+在侧栏底部打开「翻译密钥」，填写接口密钥后保存。密钥用系统加密保存在这台电脑的来处资料里，不会写入画布，也不会出现在导出的文件里。保存后不必重新启动。地址和模型可以留空，留空时用下面的默认值。
+
+也可以仍在启动前设置环境变量。应用里保存过密钥时，以应用里的为准。
 
 | 变量 | 作用 |
 | --- | --- |
-| `CANVAS_TRANSLATE_API_KEY` | 必填。接口密钥。 |
-| `CANVAS_TRANSLATE_BASE_URL` | 可选。默认 `https://api.deepseek.com`。也可以写成已经包含 `/chat/completions` 的完整地址。不要把密钥写进地址。 |
-| `CANVAS_TRANSLATE_MODEL` | 可选。默认 `deepseek-v4-flash`。 |
+| `CANVAS_TRANSLATE_API_KEY` | 没在应用里保存密钥时使用。 |
+| `CANVAS_TRANSLATE_BASE_URL` | 可选。默认 `https://api.deepseek.com`。也可以写成已经包含 `/chat/completions` 的完整地址，或在「翻译密钥」里填写。不要把密钥写进地址。 |
+| `CANVAS_TRANSLATE_MODEL` | 可选。默认 `deepseek-v4-flash`。也可以在「翻译密钥」里填写。 |
 
 下面只是占位，不要把真实密钥提交到仓库：
 
@@ -187,8 +221,8 @@ $env:CANVAS_TRANSLATE_API_KEY="your-key"
 | `npm ci` 失败 | 是否位于仓库根目录、Node 是否为 24，以及依赖下载是否被网络阻断。保留实际报错。 |
 | `npm start` 失败 | 先确认 `npm run build` 成功，再根据终端报错定位。 |
 | 画布只读 | 是否还有另一个浏览器标签打开同一工作区。桌面版再次启动会回到已有窗口。 |
-| 下载或转写失败 | Python 环境、工具路径、模型是否就绪，以及任务卡中的具体错误。 |
-| 译成中文失败 | 是否在桌面版启动前设置了 `CANVAS_TRANSLATE_API_KEY`，地址和模型是否正确，以及界面上给出的原因。不要把密钥发给别人。 |
+| 下载或转写失败 | 打开侧栏「本机工具」，填写 Python、FFmpeg、ffprobe 和语音模型的位置，点「检查」。再看任务卡里的具体原因。 |
+| 译成中文失败 | 侧栏「翻译密钥」是否已保存，或启动前是否设置了环境变量。地址和模型是否正确，以及界面上给出的原因。不要把密钥发给别人。 |
 | 便携导出提示超限 | 使用桌面版“另存完整画布目录”，并确认素材仍可读取。 |
 
 反馈问题时，提供版本、系统、操作步骤、预期结果和实际报错。提交截图或日志前移除个人路径、私人内容与凭据。

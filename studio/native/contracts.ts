@@ -3,6 +3,8 @@ import type { Board, BoardNode, CardData } from '../src/model';
 import type { DirectoryChoice, StoredMedia, BoardOpenResult, BoardOpenedResult } from './board-storage';
 import type { XImportResult, XImportRequest } from '../shared/x-import';
 import type { EnglishTranslationRequest, EnglishTranslationResult } from '../src/english-translation';
+import type { TranslationSettingsResponse, TranslationSettingsStatus } from './translation-settings';
+import type { MediaToolSettings, MediaToolsResponse, MediaToolsStatus } from './media-tools';
 
 export type VideoImportStage = 'queued' | 'downloading' | 'processing' | 'media-ready' | 'transcribing' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
 export interface VideoImportInput {
@@ -27,6 +29,8 @@ export interface VideoImportTask {
   updatedAt: string;
   error?: string;
   card?: Partial<CardData>;
+  /** Further pictures from one image note. The first card stays on the original node. */
+  companions?: { id: string; data: Partial<CardData> }[];
   assetId?: string;
   sourceId?: string;
   reused?: boolean;
@@ -43,6 +47,7 @@ export interface VideoImportOptions {
   signal?: AbortSignal;
   onProgress?: (event: VideoImportProgress) => void;
   onMediaReady?: (patch: Partial<CardData>) => void;
+  onComplete?: (task: VideoImportTask) => void;
 }
 export interface FieldVideoImportsAPI {
   submit(input: VideoImportInput): Promise<VideoImportTask>;
@@ -76,9 +81,27 @@ export interface FieldXImportsAPI {
 export interface FieldTranslateAPI {
   translate(input: EnglishTranslationRequest): Promise<EnglishTranslationResult>;
 }
+/** Desktop translation key. `read` and the save result never include the key. */
+export interface FieldTranslationSettingsAPI {
+  read(): Promise<TranslationSettingsStatus>;
+  save(input: { apiKey: string; baseUrl: string; model: string }): Promise<TranslationSettingsResponse>;
+  clear(): Promise<TranslationSettingsResponse>;
+}
+export interface MediaToolCheck { name: string; ok: boolean; detail: string }
+/** Desktop paths for Python, FFmpeg and the speech model. Blank fields mean “use the default on this computer”. */
+export interface FieldMediaToolsAPI {
+  read(): Promise<MediaToolsStatus>;
+  save(input: MediaToolSettings): Promise<MediaToolsResponse>;
+  clear(): Promise<MediaToolsResponse>;
+  check(input: MediaToolSettings): Promise<{ ok: true; checks: MediaToolCheck[] } | { ok: false; error: string }>;
+}
 export interface FieldWebPageAPI {
   fetch(url: string): Promise<{ title: string; body: string } | null>;
 }
-declare global { interface Window { fieldVideoImports?: FieldVideoImportsAPI; fieldBoardStorage?: FieldBoardStorageAPI; fieldLocalFiles?: FieldLocalFilesAPI; fieldFileExport?: FieldFileExportAPI; fieldXImports?: FieldXImportsAPI; fieldPdf?: FieldPdfAPI; fieldTranslate?: FieldTranslateAPI; fieldWebPage?: FieldWebPageAPI } }
+export interface FieldAgentBoardRequest { boardId: string; method: 'GET' | 'PUT'; body: string }
+export interface FieldAgentBoardAPI {
+  onRequest(callback: (request: FieldAgentBoardRequest) => Promise<{ status: number; body: string }> | { status: number; body: string }): () => void;
+}
+declare global { interface Window { fieldVideoImports?: FieldVideoImportsAPI; fieldBoardStorage?: FieldBoardStorageAPI; fieldLocalFiles?: FieldLocalFilesAPI; fieldFileExport?: FieldFileExportAPI; fieldXImports?: FieldXImportsAPI; fieldPdf?: FieldPdfAPI; fieldTranslate?: FieldTranslateAPI; fieldTranslationSettings?: FieldTranslationSettingsAPI; fieldMediaTools?: FieldMediaToolsAPI; fieldWebPage?: FieldWebPageAPI; fieldAgentBoard?: FieldAgentBoardAPI } }
 
 export const VIDEO_IMPORT_TERMINAL: ReadonlySet<VideoImportStage> = new Set(['completed', 'failed', 'cancelled', 'interrupted']);

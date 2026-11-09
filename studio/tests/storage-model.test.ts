@@ -133,6 +133,11 @@ test('native-only media cannot masquerade as a portable export and paths are str
   assert.equal(exported.board.nodes[0].data.nativeNodeId, undefined);
   assert.equal(exported.board.nodes[0].data.sourceTitle, '可保留的公开来源标题');
   assert.equal(node.data.nativeDirectory, 'D:\\private-project', 'export must not mutate workspace');
+  const note = createNode('note'); board.nodes = [note];
+  for (const url of ['media://library/media/picture.png', 'field-media://folder/picture']) {
+    note.data.body = `![仅在正文中的图片](${url})`;
+    await assert.rejects(exportBoard(board), /另存完整画布目录/, 'a native picture in Markdown must not produce an incomplete portable backup');
+  }
 });
 
 test('media rejects invalid uploads and save failures remain explicit', async () => {

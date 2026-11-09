@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, shell, clipboard } from 'electron';
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { ProjectStore } from './store';
 import { exportDocument, exportProject, restoreProject } from './export';
 import { detectTools, importMedia, transcribeMedia, captureFrame, resolveLink } from './media';
+import { missingToolsMessage, TRANSCRIPTION_GATES } from '../studio/native/transcription-readiness';
 import { followAppearance, savedAppearance, windowGround } from '../studio/native/window-appearance';
+import { registerAgentPort, startAgentBoardServer, type AskAgentBoard } from '../studio/native/agent-board-server';
+import { startDesktopServer } from '../studio/native/desktop-server';
 import * as canvasDesktop from '../studio/native/canvas-desktop';
 import type { Asset, CanvasItem, Content, Job, ProjectState, Source } from '../shared/types';
 
@@ -99,14 +102,18 @@ async function importPaths(paths: string[], sourceId?: string) {
     }, { sourceId });
   }
 }
-function startTranscript(id: string, cpu = false) {
+async function startTranscript(id: string, cpu = false) {
   assertWritable();
   const target = current(); const asset = target.state.assets.find(a => a.id === id);
   if (!asset || asset.kind !== 'video') throw new Error('找不到视频');
   if (!asset.hasAudio) throw new Error('这条视频没有音轨，可以使用手动选段和截图');
   if (target.state.jobs.some(j => j.assetId === id && j.kind === 'transcribe' && ['queued', 'running'].includes(j.status))) throw new Error('该视频已在转写队列中');
+  let tools;
+  try { tools = await detectTools(); }
+  catch { throw new Error('没有检查成本机的转写工具。请打开侧栏「本机工具」再检查一次。'); }
+  const gap = missingToolsMessage(tools.checks, TRANSCRIPTION_GATES);
+  if (gap) throw new Error(gap);
   enqueue(target, 'transcribe', id, async (signal, onProgress) => {
-    const tools = await detectTools();
     const result = await transcribeMedia(asset, target.state.directory, tools, { signal, cpu, onProgress });
     if (!signal.aborted) commit(target, state => state.transcripts.push({ ...result, id: uuid(), assetId: id, createdAt: now() }));
   }, { assetId: id });
@@ -194,7 +201,7 @@ async function mediaResponse(request: Request): Promise<Response> {
     try {
       const configured = new URL(process.env.CANVAS_DEV_URL || '');
       if (configured.protocol === 'http:' && configured.hostname === '127.0.0.1' && configured.port && !configured.username && !configured.password) allowedOrigin = configured.origin;
-    } catch { /* The packaged file:// fallback has no cross-origin read grant. */ }
+    } catch { /* No configured loopback page means no cross-origin read grant. */ }
     const origin = request.headers.get('Origin');
     if (origin && origin !== allowedOrigin) return new Response('Forbidden origin', { status: 403 });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
@@ -258,7 +265,7 @@ function registerIpc() {
     if (index >= 0) { const [entry] = queue.splice(index, 1); commit(entry.store, s => { const job = s.jobs.find(j => j.id === id)!; job.status = 'cancelled'; job.message = '已取消'; }); }
     controllers.get(id)?.abort();
   });
-  handle('retry', async (id: string) => { const job = current().state.jobs.find(j => j.id === id); if (!job || !['failed','cancelled','interrupted'].includes(job.status)) throw new Error('此任务不能重试'); if (job.kind === 'transcribe') startTranscript(job.assetId!); else if (job.kind === 'link') startLink(job.input!, job.sourceId); else if (job.kind === 'import') await importPaths([job.input!], job.sourceId); else throw new Error('请重新执行截图'); });
+  handle('retry', async (id: string) => { const job = current().state.jobs.find(j => j.id === id); if (!job || !['failed','cancelled','interrupted'].includes(job.status)) throw new Error('此任务不能重试'); if (job.kind === 'transcribe') await startTranscript(job.assetId!); else if (job.kind === 'link') startLink(job.input!, job.sourceId); else if (job.kind === 'import') await importPaths([job.input!], job.sourceId); else throw new Error('请重新执行截图'); });
   handle('screenshot', (id: string, time: number) => {
     assertWritable();
     const target = current(); const asset = target.state.assets.find(a => a.id === id);
@@ -285,8 +292,59 @@ async function requestFlush() {
   });
 }
 
-// npm start passes CANVAS_USER_DATA (studio/.native-profile). An installed app uses
-// the fixed folder name "whence", so productName 来处 does not move either profile.
+const agentReplies = new Map<string, (status: number, body: string) => void>();
+let closeAgentBoard: () => Promise<void> = async () => {};
+function listenForAgentReplies() {
+  ipcMain.on('field-agent-board:reply', (event, requestId: unknown, status: unknown, body: unknown) => {
+    if (!window || event.sender !== window.webContents || typeof requestId !== 'string' || typeof status !== 'number' || typeof body !== 'string') return;
+    const done = agentReplies.get(requestId);
+    if (!done) return;
+    agentReplies.delete(requestId);
+    done(status, body);
+  });
+}
+const askAgentBoard: AskAgentBoard = (boardId, method, body) => new Promise(resolve => {
+    if (!window || window.isDestroyed()) { resolve({ status: 503, body: '{"error":"来处窗口还没准备好。"}' }); return; }
+    const requestId = uuid();
+    const timer = setTimeout(() => { agentReplies.delete(requestId); resolve({ status: 503, body: '{"error":"来处还没有打开这张画布。"}' }); }, 5000);
+    agentReplies.set(requestId, (status, text) => { clearTimeout(timer); resolve({ status, body: text }); });
+    window.webContents.send('field-agent-board:request', requestId, boardId, method, body);
+});
+async function openAgentLink() {
+  const server = await startAgentBoardServer(askAgentBoard);
+  closeAgentBoard = server.close;
+  const token = process.env.CANVAS_LAUNCH_TOKEN;
+  const page = process.env.CANVAS_DEV_URL;
+  if (token && page) await registerAgentPort(page, token, server.port);
+}
+async function openDesktopPage() {
+  listenForAgentReplies();
+  const dev = app.isPackaged || folderDistribution ? undefined : process.env.CANVAS_DEV_URL;
+  if (dev) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(dev)) throw new Error('来处只接受启动器提供的本机页面地址。');
+    try { await openAgentLink(); } catch (error) { console.error(`本地地址没有接上：${errorText(error)}`); }
+    await window.loadURL(dev);
+    return;
+  }
+  const server = await startDesktopServer({ root: path.join(studioRoot, 'dist'), userData: app.getPath('userData'), ask: askAgentBoard });
+  closeAgentBoard = server.close;
+  // Native media grants access only to this exact loopback origin, as in source runs.
+  process.env.CANVAS_DEV_URL = server.url;
+  await window.loadURL(server.url);
+}
+let shutdownPromise: Promise<void> | undefined;
+function shutDownDesktop() { return shutdownPromise ??= closeAgentBoard().catch(() => {}).finally(() => canvasDesktop.close().finally(() => app.quit())); }
+
+const bundledRuntime = path.join(path.dirname(process.execPath), 'runtime');
+// Only the existing Windows folder distribution discovers a sibling runtime/profile.
+// A normal NSIS install must not adopt a leftover portable profile beside its executable.
+const folderDistribution = !app.isPackaged && process.platform === 'win32' && path.resolve(studioRoot).toLowerCase() === path.join(path.dirname(process.execPath), 'app', 'studio').toLowerCase();
+if (folderDistribution && existsSync(path.join(bundledRuntime, 'installed.json'))) {
+  if (!process.env.CANVAS_RUNTIME?.trim()) process.env.CANVAS_RUNTIME = bundledRuntime;
+  if (!process.env.CANVAS_USER_DATA?.trim()) process.env.CANVAS_USER_DATA = path.join(path.dirname(process.execPath), 'profile');
+}
+// npm start passes CANVAS_USER_DATA (studio/.native-profile). Standard installers
+// use "whence"; an explicit override or the folder distribution keeps its own profile.
 if (process.env.CANVAS_USER_DATA) app.setPath('userData', path.resolve(process.env.CANVAS_USER_DATA));
 else if (app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'whence'));
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -327,9 +385,12 @@ else {
         } catch (error) { await dialog.showMessageBox(window, { title: '来处', type: 'error', message: '尚未保存成功，已保留窗口', detail: errorText(error) }); }
       })();
     });
-    const dev = process.env.CANVAS_DEV_URL;
-    if (dev && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(dev)) await window.loadURL(dev);
-    else await window.loadFile(path.join(studioRoot, 'dist', 'index.html'));
-  }).catch(error => { console.error(error); dialog.showErrorBox('画布启动失败', errorText(error)); void canvasDesktop.close().finally(() => app.quit()); });
-  app.on('window-all-closed', () => { void canvasDesktop.close().finally(() => app.quit()); });
+    await openDesktopPage();
+  }).catch(error => {
+    console.error(error); closing = true;
+    dialog.showErrorBox('画布启动失败', errorText(error));
+    if (window && !window.isDestroyed()) window.destroy();
+    void shutDownDesktop();
+  });
+  app.on('window-all-closed', () => { void shutDownDesktop(); });
 }

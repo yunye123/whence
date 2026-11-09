@@ -3,7 +3,7 @@ import test from 'node:test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BoardStorage, type StoredMedia } from '../native/board-storage';
-import { createBoard } from '../src/storage';
+import { cardMediaIds, createBoard, pictureMediaId } from '../src/storage';
 import { createNode } from '../src/board-utils';
 import type { Board } from '../src/model';
 
@@ -155,5 +155,116 @@ test('invalid picker credentials, missing sources and failed registry persistenc
     const success = await temporary.storage.exportDirectory(board, [media], choice.id);
     assert.equal(success.status, 'saved'); assert.equal(JSON.parse(await fs.readFile(temporary.registry, 'utf8')).length, 1);
     const opened = await temporary.storage.open(success.directory); assert.ok(opened.kind === 'opened'); assert.deepEqual(await temporary.storage.readMedia(opened.board.storage!.id, opened.board.nodes.find(node => node.data.mediaId)!.data.mediaId!), media.data);
+  } finally { await temporary.clean(); }
+});
+
+test('the original picture-only reproduction fails when its bytes are absent, including an old incomplete manifest', async () => {
+  const temporary = await fixture();
+  try {
+    const board = createBoard('blank'), note = createNode('note'), choice = await temporary.storage.choose(temporary.parent);
+    note.data.pictures = ['field-picture:img-a:1']; note.data.body = '![photo](field-picture:img-a:1)'; board.nodes = [note];
+    await assert.rejects(temporary.storage.exportDirectory(board, [], choice.id), /缺少/);
+    assert.deepEqual(await fs.readdir(temporary.parent), []);
+    const blank = createBoard('blank'), location = await temporary.storage.create(choice.id, blank);
+    const disk = await readManifest(location.directory); disk.board.nodes = [note];
+    await fs.writeFile(mainFile(location.directory), JSON.stringify(disk));
+    const registry = await fs.readFile(temporary.registry, 'utf8');
+    await assert.rejects(temporary.storage.open(location.directory), /缺少引用的素材/);
+    assert.equal(await fs.readFile(temporary.registry, 'utf8'), registry);
+  } finally { await temporary.clean(); }
+});
+
+test('old directory picture-list and body-only native references are rejected without changing its files or registry', async () => {
+  const temporary = await fixture();
+  try {
+    const choice = await temporary.storage.choose(temporary.parent), location = await temporary.storage.create(choice.id, createBoard('blank'));
+    const disk = await readManifest(location.directory), registry = await fs.readFile(temporary.registry, 'utf8');
+    assert.deepEqual(disk.media, []);
+    for (const field of ['pictures', 'body']) {
+      const note = createNode('note'), url = 'media://old-library/media/missing.png';
+      if (field === 'pictures') note.data.pictures = [url];
+      else note.data.body = `![旧图片](${url})`;
+      disk.board.nodes = [note];
+      const original = JSON.stringify(disk); await fs.writeFile(mainFile(location.directory), original);
+      const files = await fs.readdir(location.directory);
+      await assert.rejects(temporary.storage.open(location.directory), /旧画布目录仍依赖原素材库.*重新导出完整副本/);
+      assert.equal(await fs.readFile(mainFile(location.directory), 'utf8'), original);
+      assert.deepEqual(await fs.readdir(location.directory), files);
+      assert.deepEqual(await fs.readdir(path.join(location.directory, 'media')), []);
+      assert.equal(await fs.readFile(temporary.registry, 'utf8'), registry);
+    }
+  } finally { await temporary.clean(); }
+});
+
+test('recovering picture-list and body-only media remaps both references and preserves the original snapshot bytes', async () => {
+  const temporary = await fixture();
+  try {
+    const board = createBoard('blank'), note = createNode('note'), choice = await temporary.storage.choose(temporary.parent);
+    const media: StoredMedia[] = [1, 2].map(index => ({ id: `picture-${index}`, name: `图片${index}.png`, mime: 'image/png', createdAt: board.createdAt, data: new Uint8Array([137, 80, 78, 71, index]) }));
+    note.data.pictures = ['field-picture:picture-1:1']; note.data.body = '![仅在正文](field-picture:picture-2:2)'; board.nodes = [note];
+    const location = await temporary.storage.create(choice.id, board, media); board.storage = location;
+    board.title = '修改后的画布'; await temporary.storage.save(location.id, board, media);
+    const previous = await fs.readFile(previousFile(location.directory), 'utf8');
+    await fs.writeFile(mainFile(location.directory), '{bad-main');
+    const offered = await temporary.storage.open(location.directory); assert.equal(offered.kind, 'recovery-available'); if (offered.kind !== 'recovery-available') return;
+    const recovered = await temporary.storage.recoverPrevious(offered.recoveryId, choice.id), ids = cardMediaIds(recovered.board.nodes[0].data);
+    assert.equal(ids.length, 2); assert.ok(ids.every(id => !media.some(item => item.id === id)));
+    assert.notEqual(pictureMediaId(recovered.board.nodes[0].data.pictures![0]), media[0].id);
+    for (let index = 0; index < ids.length; index++) assert.deepEqual(await temporary.storage.readMedia(recovered.board.storage!.id, ids[index]), media[index].data);
+    assert.equal(await fs.readFile(previousFile(location.directory), 'utf8'), previous);
+    assert.equal(await fs.readFile(mainFile(location.directory), 'utf8'), '{bad-main');
+    const fresh = new BoardStorage(path.join(temporary.directory, 'fresh-recovery-profile.json')); await fresh.initialize();
+    const opened = await fresh.open(recovered.board.storage!.directory); assert.ok(opened.kind === 'opened');
+    assert.deepEqual(cardMediaIds(opened.board.nodes[0].data), ids);
+    await fresh.save(opened.board.storage!.id, opened.board, []);
+  } finally { await temporary.clean(); }
+});
+
+test('native pictures in lists and Markdown become independent folder media and remain copyable after the source library disappears', async () => {
+  const temporary = await fixture(); let resolutions = 0;
+  try {
+    const files = ['first.png', 'body.png'], bytes = [new Uint8Array([137, 80, 1]), new Uint8Array([137, 80, 2])];
+    for (let index = 0; index < files.length; index++) await fs.writeFile(path.join(temporary.directory, files[index]), bytes[index]);
+    const storage = new BoardStorage(temporary.registry, async (_node, sourceUrl) => {
+      resolutions++;
+      const index = files.findIndex(name => sourceUrl === `media://library/media/${name}`);
+      return index < 0 ? undefined : { path: path.join(temporary.directory, files[index]), name: files[index], mime: 'image/png' };
+    }); await storage.initialize();
+    const board = createBoard('blank'), note = createNode('note'); note.data.pictures = ['media://library/media/first.png']; note.data.body = '![一](media://library/media/first.png)\n\n![二](media://library/media/body.png)'; board.nodes = [note];
+    const choice = await storage.choose(temporary.parent), location = await storage.create(choice.id, board); board.storage = location;
+    const saved = await storage.save(location.id, board, []);
+    assert.equal(resolutions, 2, 'a repeated picture URL must resolve and copy only once');
+    assert.ok(saved.nodes[0].data.pictures![0].startsWith(`field-media://${location.id}/`));
+    assert.ok(!saved.nodes[0].data.body.includes('(media://'));
+    for (const name of files) await fs.unlink(path.join(temporary.directory, name));
+    const exported = await storage.exportDirectory(saved, [], choice.id);
+    const fresh = new BoardStorage(path.join(temporary.directory, 'fresh-native-profile.json')); await fresh.initialize();
+    const opened = await fresh.open(exported.directory); assert.ok(opened.kind === 'opened');
+    const firstUrl = opened.board.nodes[0].data.pictures![0], bodyUrl = /!\[二\]\(([^)]+)\)/.exec(opened.board.nodes[0].data.body)![1];
+    for (const [index, url] of [firstUrl, bodyUrl].entries()) {
+      const parsed = new URL(url); assert.equal(parsed.hostname, opened.board.storage!.id);
+      assert.deepEqual(await fresh.readMedia(parsed.hostname, parsed.pathname.slice(1)), bytes[index]);
+    }
+    const nextChoice = await fresh.choose(temporary.parent), next = await fresh.exportDirectory(opened.board, [], nextChoice.id);
+    const nextOpen = await fresh.open(next.directory); assert.ok(nextOpen.kind === 'opened');
+    assert.notEqual(new URL(nextOpen.board.nodes[0].data.pictures![0]).pathname, new URL(firstUrl).pathname);
+    await fresh.save(nextOpen.board.storage!.id, nextOpen.board, []);
+    assert.equal((await readManifest(next.directory)).media.length, 2);
+  } finally { await temporary.clean(); }
+});
+
+test('unavailable native pictures and file paths cannot produce a successful complete copy', async () => {
+  let reads = 0;
+  const temporary = await fixture(async () => { reads++; return undefined; });
+  try {
+    const board = createBoard('blank'), note = createNode('note'), choice = await temporary.storage.choose(temporary.parent); board.nodes = [note];
+    note.data.pictures = ['file:///outside/private.png'];
+    await assert.rejects(temporary.storage.exportDirectory(board, [], choice.id), /不允许/); assert.equal(reads, 0);
+    note.data.pictures = ['media://unavailable/media/picture.png'];
+    await assert.rejects(temporary.storage.exportDirectory(board, [], choice.id), /原素材无法访问/);
+    delete note.data.pictures; note.data.body = '![失联图片](media://unavailable/media/picture.png)';
+    await assert.rejects(temporary.storage.exportDirectory(board, [], choice.id), /原素材无法访问/);
+    assert.deepEqual(await fs.readdir(temporary.parent), []);
+    assert.equal(await fs.stat(temporary.registry).catch(() => null), null);
   } finally { await temporary.clean(); }
 });

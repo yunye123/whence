@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
+import { homedir } from 'node:os';
 import path from 'node:path';
-import { BrowserWindow, clipboard, dialog, net, session, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, net, safeStorage, session, shell } from 'electron';
+import { detectTools, setSavedToolPaths, toolPaths } from '../../electron/media';
 import type { ProjectStore } from '../../electron/store';
 import type { BoardNode } from '../src/model';
 import { BoardStorage } from './board-storage';
@@ -12,6 +14,8 @@ import { renderHtmlToPdf } from './pdf-render';
 import { VideoImportService } from './video-import-service';
 import { XImportService } from './x-import';
 import { translateEnglish, translationSettingsFromEnv } from '../src/english-translation';
+import { clearTranslationSettings, describeTranslationSettings, readStoredTranslationSettings, resolveTranslationSettings, writeTranslationSettings, type TranslationCipher, type TranslationSettingsResponse } from './translation-settings';
+import { clearMediaTools, parseMediaTools, readMediaTools, writeMediaTools, type MediaToolSettings, type MediaToolsResponse, type MediaToolsStatus } from './media-tools';
 import { extractWebArticle } from '../src/web-article';
 import { fetchWebPage } from './web-page';
 
@@ -31,6 +35,7 @@ type IpcHandle = (name: string, handler: (...args: any[]) => unknown) => void;
 let videoImports: VideoImportService | undefined;
 let boardStorage: BoardStorage | undefined;
 let xImports: XImportService | undefined;
+let userDataDirectory = '';
 let legacyProject: () => ProjectStore | null = () => null;
 let currentWindow: () => BrowserWindow | undefined = () => undefined;
 
@@ -52,20 +57,72 @@ function desktopWindow(): BrowserWindow {
   return current;
 }
 
-async function materialFromProject(node: BoardNode): Promise<{ path: string; name: string; mime: string } | undefined> {
-  const managed = videoImports?.projectForMedia(String(node.data.nativeProjectId));
+async function materialFromProject(node: BoardNode, sourceUrl?: string): Promise<{ path: string; name: string; mime: string } | undefined> {
+  let projectId = node.data.nativeProjectId, relative: string | undefined;
+  if (sourceUrl) {
+    const url = new URL(sourceUrl);
+    if (url.protocol !== 'media:' || url.username || url.password || url.search || url.hash) return undefined;
+    relative = decodeURIComponent(url.pathname.slice(1)).replace(/\\/g, '/');
+    if (!/^(media|cache)\//.test(relative) || relative.split('/').some(part => part === '.' || part === '..')) return undefined;
+    projectId = url.hostname;
+  }
+  const managed = videoImports?.projectForMedia(String(projectId));
   const legacy = legacyProject();
-  const target = managed ?? (legacy?.state.id === node.data.nativeProjectId ? legacy : undefined);
-  const asset = target?.state.assets.find(item => item.id === node.data.nativeAssetId);
+  const target = managed ?? (legacy?.state.id === projectId ? legacy : undefined);
+  const asset = target?.state.assets.find(item => relative === undefined ? item.id === node.data.nativeAssetId : item.path === relative || item.proxy === relative);
   if (!target || !asset) return undefined;
   const root = await fs.realpath(target.state.directory);
-  const file = await fs.realpath(path.join(root, asset.proxy || asset.path));
+  const file = await fs.realpath(path.join(root, relative ?? (asset.proxy || asset.path)));
   if (!file.toLowerCase().startsWith((root + path.sep).toLowerCase())) throw new Error('素材不在原项目中。');
   const extension = path.extname(file).toLowerCase();
   return { path: file, name: asset.name, mime: MATERIAL_MIME[extension] || (asset.kind === 'video' ? 'video/mp4' : 'image/png') };
 }
 
+function translationCipher(): TranslationCipher {
+  return {
+    available() { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } },
+    encrypt(value) { return safeStorage.encryptString(value); },
+    decrypt(value) { return safeStorage.decryptString(Buffer.from(value)); },
+  };
+}
+
+function translationStatus() {
+  const env = translationSettingsFromEnv(process.env);
+  const stored = readStoredTranslationSettings(userDataDirectory, translationCipher());
+  return describeTranslationSettings(stored, !!env.apiKey);
+}
+
+function translationClientOptions() {
+  return resolveTranslationSettings(readStoredTranslationSettings(userDataDirectory, translationCipher()), translationSettingsFromEnv(process.env));
+}
+
+function withCurrentStatus(result: TranslationSettingsResponse): TranslationSettingsResponse {
+  return result.ok ? { ok: true, status: translationStatus() } : result;
+}
+
+function mediaToolsStatus(settings: MediaToolSettings = readMediaTools(userDataDirectory)): MediaToolsStatus {
+  const defaults = toolPaths(process.env, process.platform, homedir(), true);
+  return {
+    settings,
+    defaults,
+    fromEnvironment: {
+      python: !!process.env.CANVAS_PYTHON?.trim(),
+      ffmpeg: !!process.env.CANVAS_FFMPEG?.trim(),
+      ffprobe: !!process.env.CANVAS_FFPROBE?.trim(),
+      model: !!process.env.CANVAS_MODEL?.trim(),
+    },
+  };
+}
+
+function withMediaStatus(result: { ok: true; settings: MediaToolSettings } | { ok: false; error: string }): MediaToolsResponse {
+  if (!result.ok) return result;
+  setSavedToolPaths(result.settings);
+  return { ok: true, status: mediaToolsStatus(result.settings) };
+}
+
 export async function open(options: CanvasDesktopOptions): Promise<void> {
+  userDataDirectory = options.userData;
+  setSavedToolPaths(readMediaTools(options.userData));
   legacyProject = options.legacyProject;
   currentWindow = options.window;
   xImports = new XImportService();
@@ -110,7 +167,27 @@ export function rejectManagedLibrary(directory: string): void {
 
 export function register(handle: IpcHandle, selectDirectory: (title: string) => Promise<string | undefined>): void {
   const { video, boards, x } = services();
-  handle('translate-english', input => translateEnglish(input, translationSettingsFromEnv(process.env)));
+  handle('translate-english', input => translateEnglish(input, translationClientOptions()));
+  handle('translation-settings-read', () => translationStatus());
+  handle('translation-settings-save', (input: unknown) => withCurrentStatus(writeTranslationSettings(userDataDirectory, translationCipher(), input)));
+  handle('translation-settings-clear', () => clearTranslationSettings(userDataDirectory, translationCipher(), !!translationSettingsFromEnv(process.env).apiKey));
+  handle('media-tools-read', () => mediaToolsStatus());
+  handle('media-tools-save', (input: unknown) => withMediaStatus(writeMediaTools(userDataDirectory, input)));
+  handle('media-tools-clear', () => withMediaStatus(clearMediaTools(userDataDirectory)));
+  handle('media-tools-check', async (input: unknown) => {
+    const parsed = parseMediaTools(input);
+    if (!parsed.ok) return parsed;
+    const previous = readMediaTools(userDataDirectory);
+    setSavedToolPaths(parsed.settings);
+    try {
+      const tools = await detectTools();
+      return { ok: true as const, checks: tools.checks.map(check => ({ name: check.name, ok: check.ok, detail: (check.detail.split('\n')[0] ?? '').slice(0, 240) })) };
+    } catch (error) {
+      return { ok: false as const, error: error instanceof Error && error.message ? error.message : '没有检查成本机工具。' };
+    } finally {
+      setSavedToolPaths(previous);
+    }
+  });
   handle('fetch-web-page', async (input: unknown) => {
     if (typeof input !== 'string' || !input.trim()) return null;
     const page = await fetchWebPage(input);

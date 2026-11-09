@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { FieldTranslateAPI, FieldVideoImportsAPI, FieldBoardStorageAPI, FieldFileExportAPI, FieldPdfAPI, FieldWebPageAPI, FieldXImportsAPI, VideoImportTask } from './contracts';
+import type { FieldAgentBoardAPI, FieldMediaToolsAPI, FieldTranslateAPI, FieldTranslationSettingsAPI, FieldVideoImportsAPI, FieldBoardStorageAPI, FieldFileExportAPI, FieldPdfAPI, FieldWebPageAPI, FieldXImportsAPI, VideoImportTask } from './contracts';
 
 export function exposeVideoImports(): void {
   const request = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args).catch(error => {
@@ -33,8 +33,34 @@ export function exposeVideoImports(): void {
   contextBridge.exposeInMainWorld('fieldXImports', xImports);
   const translate: FieldTranslateAPI = { translate: input => request('studio:translate-english', input) as ReturnType<FieldTranslateAPI['translate']> };
   contextBridge.exposeInMainWorld('fieldTranslate', translate);
+  const translationSettings: FieldTranslationSettingsAPI = {
+    read: () => request('studio:translation-settings-read') as ReturnType<FieldTranslationSettingsAPI['read']>,
+    save: input => request('studio:translation-settings-save', input) as ReturnType<FieldTranslationSettingsAPI['save']>,
+    clear: () => request('studio:translation-settings-clear') as ReturnType<FieldTranslationSettingsAPI['clear']>,
+  };
+  contextBridge.exposeInMainWorld('fieldTranslationSettings', translationSettings);
+  const mediaTools: FieldMediaToolsAPI = {
+    read: () => request('studio:media-tools-read') as ReturnType<FieldMediaToolsAPI['read']>,
+    save: input => request('studio:media-tools-save', input) as ReturnType<FieldMediaToolsAPI['save']>,
+    clear: () => request('studio:media-tools-clear') as ReturnType<FieldMediaToolsAPI['clear']>,
+    check: input => request('studio:media-tools-check', input) as ReturnType<FieldMediaToolsAPI['check']>,
+  };
+  contextBridge.exposeInMainWorld('fieldMediaTools', mediaTools);
   const webPage: FieldWebPageAPI = { fetch: url => request('studio:fetch-web-page', url) as ReturnType<FieldWebPageAPI['fetch']> };
   contextBridge.exposeInMainWorld('fieldWebPage', webPage);
+  const agentBoard: FieldAgentBoardAPI = {
+    onRequest(callback) {
+      const listener = (_event: unknown, requestId: unknown, boardId: unknown, method: unknown, body: unknown) => {
+        Promise.resolve(callback({ boardId: String(boardId), method: method === 'PUT' ? 'PUT' : 'GET', body: typeof body === 'string' ? body : '' })).then(
+          result => ipcRenderer.send('field-agent-board:reply', requestId, result.status, result.body),
+          error => ipcRenderer.send('field-agent-board:reply', requestId, 500, JSON.stringify({ error: error instanceof Error ? error.message : '没有读成。' })),
+        );
+      };
+      ipcRenderer.on('field-agent-board:request', listener);
+      return () => ipcRenderer.removeListener('field-agent-board:request', listener);
+    },
+  };
+  contextBridge.exposeInMainWorld('fieldAgentBoard', agentBoard);
 }
 
 /**

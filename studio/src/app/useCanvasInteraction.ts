@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject
 import { flushSync } from 'react-dom';
 import { applyEdgeChanges, addEdge, useStoreApi, type Node, type NodeChange, type EdgeChange, type Connection, type OnConnectEnd, type OnSelectionChangeParams, type ReactFlowInstance } from '@xyflow/react';
 import type { Board, BoardNode, CardData, TranscriptLine, Workspace } from '../model';
+import type { TranscriptScript } from '../transcript-tools';
 import { uid } from '../model';
 import { STORAGE_LIMITS } from '../storage';
 import { frameContainsCard } from '../card-placement';
@@ -15,7 +16,7 @@ import { isSubstantiveNodeChange, applyCanvasNodeChanges } from './canvas-change
 import { canvasTabOrder } from './studio-dom';
 import { getVisibleCardBounds, type CaptionRules } from './caption-rules';
 import { lodForZoom } from '../canvas/lod';
-import { nodeFlowBox, nodeFullyInside, pointerDragged } from './canvas-pointer';
+import { nodeFlowBox, nodeFullyInside, nodeOverlaps, pointerDragged } from './canvas-pointer';
 
 /** Smart snapping (§6.7; CORE-32: moved out of App.tsx unchanged): the remembered switch, the guides, Alt to bypass. */
 export function useSnapGuides({board,effectiveTool,view}:{board:Board|null;effectiveTool:CanvasTool;view:CanvasView}) {
@@ -53,7 +54,7 @@ export function useCanvasHandlers({boardRef,workspaceRef,readOnlyRef,modal,conte
   pushHistory:(old:Board,key?:string)=>void;
   notify:(message:string,options?:ToastOptions)=>void;
   openCard:(id:string)=>void;
-  addQuote:(nodeId:string,lines:TranscriptLine[],position?:{x:number;y:number})=>boolean;
+  addQuote:(nodeId:string,lines:TranscriptLine[],position?:{x:number;y:number},script?:TranscriptScript)=>boolean;
   importFiles:(files:File[],point?:{x:number;y:number})=>Promise<void>;
   setSelectedIds:Dispatch<SetStateAction<string[]>>;
   setSelectedEdgeIds:Dispatch<SetStateAction<string[]>>;
@@ -149,15 +150,15 @@ export function useCanvasHandlers({boardRef,workspaceRef,readOnlyRef,modal,conte
   },[changeBoard,contextMenu,effectiveTool,inspectedId,measurements,modal,openCard,selectedIds]);
   const onCanvasDrop=useCallback((e:React.DragEvent<HTMLDivElement>)=>{
     e.preventDefault();const point=flow.screenToFlowPosition({x:e.clientX,y:e.clientY});const payload=e.dataTransfer.getData('application/x-field-quote');
-    if(payload){try{const selection=JSON.parse(payload) as {nodeId:string;lineIds:string[]};const source=boardRef.current?.nodes.find(n=>n.id===selection.nodeId);if(!source||!Array.isArray(selection.lineIds))return;const lines=source.data.transcript?.filter(l=>selection.lineIds.includes(l.id))??[];addQuote(source.id,lines,point);}catch{notify('摘录拖放未完成，请重新选择原句。');}return;}
+    if(payload){try{const selection=JSON.parse(payload) as {nodeId:string;lineIds:string[];script?:string};const source=boardRef.current?.nodes.find(n=>n.id===selection.nodeId);if(!source||!Array.isArray(selection.lineIds))return;const lines=source.data.transcript?.filter(l=>selection.lineIds.includes(l.id))??[];const script:TranscriptScript=selection.script==='source'?'source':'translation';addQuote(source.id,lines,point,script);}catch{notify('摘录拖放未完成，请重新选择原句。');}return;}
     void importFiles(Array.from(e.dataTransfer.files),point);
   },[addQuote,flow,importFiles,notify]);
   return {onNodesChange,onEdgesChange,onSelectionChange,connectCards,onConnect,onConnectEnd,onNodeDragStart,onNodeDragStop,onCanvasKey,onCanvasDrop};
 }
 
 /**
- * Select tool: a right-drag on empty canvas draws the existing selection box and keeps cards that sit fully inside it.
- * A right-click that stays within 4px still opens the canvas menu. The hand tool never draws this box.
+ * Select tool: a left-drag on empty canvas draws the selection box. A card counts when any part of it is inside.
+ * The hand tool, and Space held down, never draws this box: that left-drag moves the canvas.
  */
 export function usePaneMarquee({enabled,flow,flowStore}:{
   enabled:boolean;
@@ -165,15 +166,53 @@ export function usePaneMarquee({enabled,flow,flowStore}:{
   flowStore:ReturnType<typeof useStoreApi>;
 }) {
   useEffect(()=>{
+    if(typeof document==='undefined')return;
+    let start:{x:number;y:number;pointerId:number}|null=null;
+    let dragged=false;
+    const onDown=(event:PointerEvent)=>{
+      if(event.button!==2)return;
+      const target=event.target;
+      if(!(target instanceof Element)||!target.closest('.react-flow'))return;
+      start={x:event.clientX,y:event.clientY,pointerId:event.pointerId};
+      dragged=false;
+    };
+    const onMove=(event:PointerEvent)=>{
+      if(!start||event.pointerId!==start.pointerId)return;
+      if(pointerDragged(event.clientX-start.x,event.clientY-start.y))dragged=true;
+    };
+    const finish=(event:PointerEvent)=>{
+      if(!start||event.pointerId!==start.pointerId)return;
+      start=null;
+      if(dragged)window.setTimeout(()=>{dragged=false;},0);
+    };
+    const onMenu=(event:MouseEvent)=>{
+      if(!dragged)return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragged=false;
+    };
+    window.addEventListener('pointerdown',onDown,true);
+    window.addEventListener('pointermove',onMove,true);
+    window.addEventListener('pointerup',finish,true);
+    window.addEventListener('pointercancel',finish,true);
+    window.addEventListener('contextmenu',onMenu,true);
+    return()=>{
+      window.removeEventListener('pointerdown',onDown,true);
+      window.removeEventListener('pointermove',onMove,true);
+      window.removeEventListener('pointerup',finish,true);
+      window.removeEventListener('pointercancel',finish,true);
+      window.removeEventListener('contextmenu',onMenu,true);
+    };
+  },[]);
+  useEffect(()=>{
     if(!enabled||typeof document==='undefined')return;
     const root=document.querySelector('.react-flow');
     if(!(root instanceof HTMLElement))return;
     let start:{x:number;y:number;pointerId:number}|null=null;
     let box:HTMLDivElement|null=null;
     let dragged=false;
-    let suppressMenu=false;
     const onDown=(event:PointerEvent)=>{
-      if(event.button!==2)return;
+      if(event.button!==0||document.documentElement.dataset.spacePan)return;
       const target=event.target;
       if(!(target instanceof Element)||!target.classList.contains('react-flow__pane'))return;
       start={x:event.clientX,y:event.clientY,pointerId:event.pointerId};
@@ -200,41 +239,38 @@ export function usePaneMarquee({enabled,flow,flowStore}:{
       box?.remove();
       box=null;
       if(!dragged)return;
-      suppressMenu=true;
-      window.setTimeout(()=>{suppressMenu=false;},0);
+      // A left click on empty canvas clears the selection. Swallow the click that follows this drag.
+      const swallow=(click:MouseEvent)=>{click.preventDefault();click.stopPropagation();};
+      window.addEventListener('click',swallow,true);
+      window.setTimeout(()=>window.removeEventListener('click',swallow,true),0);
       const a=flow.screenToFlowPosition({x:origin.x,y:origin.y});
       const b=flow.screenToFlowPosition({x:event.clientX,y:event.clientY});
       const rect={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
       const store=flowStore.getState();
-      const ids=flow.getIntersectingNodes(rect,false).flatMap(node=>{
+      const ids=flow.getNodes().flatMap(node=>{
         const internal=store.nodeLookup.get(node.id) as {internals?:{positionAbsolute?:{x:number;y:number}};position?:{x:number;y:number};measured?:{width?:number;height?:number};width?:number;height?:number}|undefined;
         const position=internal?.internals?.positionAbsolute??internal?.position??node.position;
         const flowBox=nodeFlowBox({position,measured:internal?.measured,width:internal?.width??node.width,height:internal?.height??node.height});
-        return flowBox&&nodeFullyInside(flowBox,rect)?[node.id]:[];
+        if(!flowBox)return [];
+        // A tray is the size of everything inside it. Touching it would select the whole group.
+        const hit=node.data?.kind==='frame'?nodeFullyInside(flowBox,rect):nodeOverlaps(flowBox,rect);
+        return hit?[node.id]:[];
       });
       const previous=store.multiSelectionActive;
       flowStore.setState({multiSelectionActive:event.shiftKey});
       flowStore.getState().addSelectedNodes(ids);
       flowStore.setState({multiSelectionActive:previous});
     };
-    const onMenu=(event:MouseEvent)=>{
-      if(!suppressMenu)return;
-      event.preventDefault();
-      event.stopPropagation();
-      suppressMenu=false;
-    };
     root.addEventListener('pointerdown',onDown);
     window.addEventListener('pointermove',onMove);
     window.addEventListener('pointerup',finish);
     window.addEventListener('pointercancel',finish);
-    window.addEventListener('contextmenu',onMenu,true);
     return ()=>{
       box?.remove();
       root.removeEventListener('pointerdown',onDown);
       window.removeEventListener('pointermove',onMove);
       window.removeEventListener('pointerup',finish);
       window.removeEventListener('pointercancel',finish);
-      window.removeEventListener('contextmenu',onMenu,true);
     };
   },[enabled,flow,flowStore]);
 }

@@ -18,6 +18,7 @@ import { errorMessage } from './app/utils';
 import { pendingImport, sharedLinks, isXUrl } from './app/video-links';
 import { canvasAriaLabels } from './app/canvas-config';
 import { exportBoardPackage, exportBoardDirectory, exportBoardDraft } from './app/export-actions';
+import { useAgentBoardSync } from './app/useAgentBoardSync';
 import { nodeSelector, focusCanvasStart } from './app/studio-dom';
 // Presentational shell and dialogs (state stays here, passed in as props).
 import { LoadErrorScreen, LoadingScreen } from './shell/RecoveryScreens';
@@ -41,7 +42,7 @@ import { keyOf } from './components/shortcut-keys';
 import { GroupIcon } from './icons/field-icons';
 import ModalShell from './shell/ModalShell';
 import HiddenFileInputs from './shell/HiddenFileInputs';
-import { Welcome, ImportDialog, VideoImportsDialog, ExportDialog, HelpDialog, NewBoardDialog, SearchDialog, OutlineView, DirectoryRecoveryDialog, useIdlePreload, useDraftEditorWarmup } from './app/lazy-chunks';
+import { Welcome, ImportDialog, VideoImportsDialog, ExportDialog, HelpDialog, NewBoardDialog, SearchDialog, OutlineView, DirectoryRecoveryDialog, TranslationSettingsDialog, MediaToolsDialog, useIdlePreload, useDraftEditorWarmup } from './app/lazy-chunks';
 import { useWorkspaceStore } from './app/useWorkspaceStore';
 import { useBoardHistory } from './app/useBoardHistory';
 import { useMediaUrls } from './app/useMediaUrls';
@@ -59,6 +60,8 @@ import { useTrayCommands } from './app/useTrayCommands';
 import { useCardExtras } from './app/useCardExtras';
 import { useSnapGuides, useCanvasHandlers, usePaneMarquee } from './app/useCanvasInteraction';
 import { bindFreshTranslation } from './app/fresh-translation';
+import { bindTranslationSettingsOpener } from './app/translation-settings-open';
+import { bindMediaToolsOpener } from './app/media-tools-open';
 import { useKeyboardModality, useSpacePan, useGlobalShortcuts } from './app/useGlobalKeys';
 import { useDialogFocus, useCoverLayer } from './app/useFocusLayers';
 import { useSearchNavigation } from './app/useSearchNavigation';
@@ -150,6 +153,8 @@ function Studio() {
     return true;
   },[setNext]);
   bindFreshTranslation(()=>workspaceRef.current,writeCardQuiet,message=>notify(message,{key:'fresh-translate'}));
+  bindTranslationSettingsOpener(()=>setModal('translation'));
+  bindMediaToolsOpener(()=>setModal('tools'));
   useEffect(()=>{const observer=new MutationObserver(()=>setResolvedTheme(document.documentElement.dataset.theme==='dark'?'dark':'light'));observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});return()=>observer.disconnect();},[]);
 
   // --- Media, undo history, playback, background video tasks ---
@@ -179,7 +184,7 @@ function Studio() {
   // --- Bringing material in, transcripts, writing, trays ---
   const {linkValue,setLinkValue,linkMode,setLinkMode,importFormError,setImportFormError,xImportProgress,xCommitting,xRun,closeModal:closeImportModal,importXLinks,readXPost,xPostErrors,xPostLoadingIds,importFiles,replaceMedia,runNative,pasteText,pasteFromMenu}
     =useImportFlows({workspaceRef,boardRef,readOnlyRef,readOnly,busyRef,setBusy,measurements,measurementsRef,persist,saveVersion,pushHistory,setNext,changeBoard,notify,fitCanvas,importToast,center,visibleView,batchFits,markFresh,openCard,insertBoard,setModal,setSelectedIds,setSelectedEdgeIds,setView,setCanvasReveal,updateImportCard,launchVideoImport,pendingVideoSubmissions});
-  const {chooseSubtitles,loadSubtitle,transcribe,transcriptionMessages}=useTranscripts({boardRef,workspaceRef,readOnlyRef,notify,pushHistory,setNext,changeBoard,setVideoAction,videoActions,subtitleFile});
+  const {chooseSubtitles,loadSubtitle,transcribe,transcriptionMessages,transcriptionNotices}=useTranscripts({boardRef,workspaceRef,readOnlyRef,notify,pushHistory,setNext,changeBoard,setVideoAction,videoActions,subtitleFile});
   /** Pan so this card is in the visible canvas and select it; the panel stays (inspector-shell B1). */
   const revealCard=useCallback((id:string)=>{const current=boardRef.current;if(!current?.nodes.some(node=>node.id===id))return;setSelectedIds([id]);setSelectedEdgeIds([]);setView('canvas');setCanvasReveal({boardId:current.id,ids:[id],instant:false});},[]);
   const pinnedNode=pinnedId?board?.nodes.find(node=>node.id===pinnedId):undefined;
@@ -200,11 +205,12 @@ function Studio() {
   const {cardExtras,frameCounts,sourceNodeIds}=useCardExtras({board,boardRef,selectedIds,measurements,imageRatioVersion,freshCardIds,readOnly,replaceMedia});
   // The watching workbench covers the save banner: it offers the same ways out (FD-02), reconnect only where the banner does.
   const canReconnect=isNative()&&!!workspace?.boards.some(item=>item.storage);
-  const actions:BoardActions=useMemo(()=>({updateCard,openCard,readXPost,xPostLoading:id=>xPostLoadingIds.includes(id),xPostError:id=>xPostErrors[id],deleteCard:id=>deleteCards([id]),duplicateCard:duplicateCardAction,addQuote,addTextQuote,focusSource,openDraftSource,draftReturn,returnToDraft,draftRestore,completeDraftRestore,sourceTextReveal,completeSourceTextReveal,getMediaUrl:id=>id?mediaUrls[id]:undefined,getMediaStatus,retryMedia,tool:effectiveTool,activeVideo,inspectedId,playVideo,videoPlaybackVersion,getVideoPlayback,bindVideoPlayer,captureVideoPlayback,restoreVideoPlayback,setPendingTranscriptEdit,nodes:board?.nodes??[],cancelVideoImport:cancelVideoImportAction,retryVideoImport:retryVideoImportAction,videoImportAvailable:isVideoImportAvailable(),videoImportActionPending:id=>videoActionIds.includes(id),transcribeVideo:transcribe,transcriptionMessage:id=>transcriptionMessages[id]??'',nativeTranscribeAvailable:isNative()&&!readOnly,readOnly,revealCard,addQuoteAndAnnotate,edges:board?.edges??[],saveStatus,retrySave,saveError,reconnectFolder:canReconnect?reconnectLocalBoard:undefined,exportBackup:openExport,writeToDraft,writeLinesToDraft,...cardExtras}),[updateCard,openCard,readXPost,xPostLoadingIds,xPostErrors,deleteCards,duplicateCardAction,addQuote,addTextQuote,focusSource,openDraftSource,draftReturn,returnToDraft,draftRestore,completeDraftRestore,sourceTextReveal,completeSourceTextReveal,mediaUrls,getMediaStatus,retryMedia,effectiveTool,activeVideo,inspectedId,playVideo,videoPlaybackVersion,getVideoPlayback,bindVideoPlayer,captureVideoPlayback,restoreVideoPlayback,setPendingTranscriptEdit,board?.nodes,cancelVideoImportAction,retryVideoImportAction,videoActionIds,transcribe,transcriptionMessages,readOnly,revealCard,addQuoteAndAnnotate,board?.edges,saveStatus,retrySave,saveError,canReconnect,reconnectLocalBoard,openExport,writeToDraft,writeLinesToDraft,cardExtras]);
+  const actions:BoardActions=useMemo(()=>({updateCard,openCard,readXPost,xPostLoading:id=>xPostLoadingIds.includes(id),xPostError:id=>xPostErrors[id],deleteCard:id=>deleteCards([id]),duplicateCard:duplicateCardAction,addQuote,addTextQuote,focusSource,openDraftSource,draftReturn,returnToDraft,draftRestore,completeDraftRestore,sourceTextReveal,completeSourceTextReveal,getMediaUrl:id=>id?mediaUrls[id]:undefined,getMediaStatus,retryMedia,tool:effectiveTool,activeVideo,inspectedId,playVideo,videoPlaybackVersion,getVideoPlayback,bindVideoPlayer,captureVideoPlayback,restoreVideoPlayback,setPendingTranscriptEdit,nodes:board?.nodes??[],cancelVideoImport:cancelVideoImportAction,retryVideoImport:retryVideoImportAction,videoImportAvailable:isVideoImportAvailable(),videoImportActionPending:id=>videoActionIds.includes(id),transcribeVideo:transcribe,transcriptionMessage:id=>transcriptionMessages[id]??'',transcriptionNotice:id=>transcriptionNotices[id]??'',nativeTranscribeAvailable:isNative()&&!readOnly,readOnly,revealCard,addQuoteAndAnnotate,edges:board?.edges??[],saveStatus,retrySave,saveError,reconnectFolder:canReconnect?reconnectLocalBoard:undefined,exportBackup:openExport,writeToDraft,writeLinesToDraft,...cardExtras}),[updateCard,openCard,readXPost,xPostLoadingIds,xPostErrors,deleteCards,duplicateCardAction,addQuote,addTextQuote,focusSource,openDraftSource,draftReturn,returnToDraft,draftRestore,completeDraftRestore,sourceTextReveal,completeSourceTextReveal,mediaUrls,getMediaStatus,retryMedia,effectiveTool,activeVideo,inspectedId,playVideo,videoPlaybackVersion,getVideoPlayback,bindVideoPlayer,captureVideoPlayback,restoreVideoPlayback,setPendingTranscriptEdit,board?.nodes,cancelVideoImportAction,retryVideoImportAction,videoActionIds,transcribe,transcriptionMessages,transcriptionNotices,readOnly,revealCard,addQuoteAndAnnotate,board?.edges,saveStatus,retrySave,saveError,canReconnect,reconnectLocalBoard,openExport,writeToDraft,writeLinesToDraft,cardExtras]);
   const cardActions:CardActions=useMemo(()=>({updateCard,openCard,deleteCard:id=>deleteCards([id]),duplicateCard:duplicateCardAction,addQuote,focusSource,getMediaUrl:id=>id?mediaUrls[id]:undefined,getMediaStatus,retryMedia,tool:effectiveTool,activeVideo,inspectedId,playVideo,videoPlaybackVersion,getVideoPlayback,bindVideoPlayer,captureVideoPlayback,restoreVideoPlayback,sourceNodeIds,cancelVideoImport:cancelVideoImportAction,retryVideoImport:retryVideoImportAction,videoImportAvailable:isVideoImportAvailable(),videoImportActionPending:id=>videoActionIds.includes(id),transcribeVideo:transcribe,transcriptionMessage:id=>transcriptionMessages[id]??'',nativeTranscribeAvailable:isNative()&&!readOnly,readOnly,...cardExtras}),[updateCard,openCard,deleteCards,duplicateCardAction,addQuote,focusSource,mediaUrls,getMediaStatus,retryMedia,effectiveTool,activeVideo,inspectedId,playVideo,videoPlaybackVersion,getVideoPlayback,bindVideoPlayer,captureVideoPlayback,restoreVideoPlayback,sourceNodeIds,cancelVideoImportAction,retryVideoImportAction,videoActionIds,transcribe,transcriptionMessages,readOnly,cardExtras]);
 
   // --- The canvas's own events, the window's keys and focus, search ---
   useVideoTaskRecovery({video:videoTasks,workspace,workspaceRef,readOnlyRef,readOnly,notify});
+  useAgentBoardSync({workspaceRef,readOnlyRef,setNext,notify});
   const {onNodesChange,onEdgesChange,onSelectionChange,connectCards,onConnect,onConnectEnd,onNodeDragStart,onNodeDragStop,onCanvasKey,onCanvasDrop}=useCanvasHandlers({boardRef,workspaceRef,readOnlyRef,modal,contextMenu,inspectedId:focusedId,selectedIds,effectiveTool,measurements,flow,changeBoard,pushHistory,notify,openCard,addQuote,importFiles,setSelectedIds,setSelectedEdgeIds,setMeasurements,smartSnap,setSnapGuides,movingCardIds,snapBypass,captionRulesRef});
   usePaneMarquee({enabled:effectiveTool==='select'&&!!board,flow,flowStore});
   useDialogFocus({modal,modalHost});
@@ -341,7 +347,7 @@ function Studio() {
                     onPaneClick={()=>{setContextMenu(null);setSelectedIds([]);}}
                     onPaneContextMenu={e=>{e.preventDefault();if(!readOnly)setContextMenu({x:e.clientX,y:e.clientY});}}
                     onDoubleClick={e=>{if(effectiveTool==='select'&&!readOnly&&!e.shiftKey&&(e.target as HTMLElement).classList.contains('react-flow__pane'))addCard('note',flow.screenToFlowPosition({x:e.clientX,y:e.clientY}));}}
-                    panOnDrag={effectiveTool==='hand'?true:[0,1]}
+                    panOnDrag={effectiveTool==='hand'?[0,1,2]:[1,2]}
                     selectionOnDrag={false}
                     panActivationKeyCode="Space"
                     multiSelectionKeyCode="Shift"
@@ -543,6 +549,7 @@ function Studio() {
                   board={board}
                   busy={!!busy}
                   directoryAvailable={!!window.fieldBoardStorage}
+                  agentAvailable={!!window.fieldAgentBoard}
                   currentDraftId={writingDraft?.id}
                   lastModifiedDraftId={lastModifiedDraftId}
                   onBusyChange={setBusy}
@@ -556,6 +563,8 @@ function Studio() {
                 />
               )}
               {modal==='help'&&<HelpDialog/>}
+              {modal==='translation'&&<TranslationSettingsDialog/>}
+              {modal==='tools'&&<MediaToolsDialog/>}
               </Suspense>
             </ModalShell>
             </div>

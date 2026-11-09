@@ -2,7 +2,7 @@
 
 [简体中文](GETTING_STARTED.md) · [Back to the introduction](../README.en.md)
 
-This guide covers **0.2.0**. The application UI is in Simplified Chinese, so the guide retains Chinese control labels alongside English explanations. Windows 11 has been checked by running from source. macOS, Linux, and video download and transcription workflows on a fresh machine have not yet been verified. The installers are produced by GitHub Actions and are not code-signed.
+This guide covers the **0.2.0 installer test build, not yet formally released**. The UI is in Simplified Chinese, so Chinese control labels are retained alongside English explanations. The Windows 11 source-run results belong to the [historical validation record](VALIDATION.md). Windows x64, macOS Intel, and Apple silicon still need separate 0.2.0 installation and first-launch acceptance checks. Linux and advanced media workflows on fresh machines remain unverified.
 
 ## 1. Set up and launch
 
@@ -37,43 +37,67 @@ npm test
 
 Browser contract tests use Playwright's bundled Chromium unless `FIELD_TEST_CHANNEL` is set, in which case they use that channel. After `npm run build`, run `npm run test:e2e` for the real desktop core-flow check. It opens isolated test windows, uses localhost port 5198, and stores temporary data and reports in the ignored `studio/output/` directory.
 
-When you run from source, daily application data still lives in `studio/.native-profile/` and is not committed to Git. The installer product name 来处 does not move that folder. `npm start` and `npm run dev` both use it. Export a backup before moving computers or replacing your source directory. After the first build, Windows users can also double-click `Start Whence.cmd` at the repository root. That still launches the source tree, not the installer.
+`npm start` and `npm run dev` default to `studio/.native-profile/` for daily data. Use the `--user-data` launch argument to select another directory, for example `npm start -- --user-data /path/to/profile`. Export a backup before changing computers or replacing the source directory. After the first build, Windows users can also double-click `Start Whence.cmd` at the repository root; it still launches the source tree.
 
 ### Unsigned installers
 
-The packaging command is:
+This section covers the NSIS / dmg test packages produced by `npm run dist`. They contain the core canvas app but do not bundle Python, FFmpeg, an OCR runtime, or speech models. For a Windows folder with those tools included, see [Windows setup folder](#windows-setup-folder).
+
+From the source root on Windows or macOS, run:
 
 ```sh
 npm run dist
 ```
 
-It runs the same build as `npm run build`, then packages it.
+It builds the application, then writes the platform's files to `release/`:
 
-| System | Output |
+| Build system | Output |
 | --- | --- |
-| Windows | An NSIS installer, x64 only: `whence-0.2.0-win-x64.exe` |
-| macOS | Two disk images: `whence-0.2.0-mac-x64.dmg` (Intel) and `whence-0.2.0-mac-arm64.dmg` (Apple silicon) |
-| Linux | Neither installer can be built here. Download the Actions artifacts below. Do not use Wine to produce a Mac package. |
+| Windows | NSIS installer, x64 only: `whence-0.2.0-win-x64.exe` |
+| macOS | `whence-0.2.0-mac-x64.dmg` (Intel) and `whence-0.2.0-mac-arm64.dmg` (Apple silicon) |
+| Linux | This command cannot produce these installers here; build on the matching system or download Actions artifacts. |
 
-These packages have no Windows certificate, Apple notarization, or Developer ID, and no in-app auto-update. The existing `v0.1.0` git tag stays where it is; 0.2.0 does not add another tag. The installers are workflow artifacts, not a GitHub Release.
+The packages have no trusted Windows code signature, Apple Developer ID, Apple notarization, or in-app auto-update. 0.2.0 is currently for testing and has no formal release; the existing `v0.1.0` tag and historical release remain unchanged.
 
-Download:
+Download and check:
 
-1. Open <https://github.com/yunye123/whence/actions> and the workflow named Build and test.
-2. Open the run for the commit you want. A pull request check is another way in.
-3. At the bottom of that run, download the `whence-windows` or `whence-macos` artifact and unzip it. The files inside use the names in the table.
+1. Open [GitHub Actions](https://github.com/yunye123/whence/actions), then the **Build and test** run for the intended commit.
+2. Check the commit SHA, run result, and the `package-windows` and `package-macos` jobs. A normal branch push may skip packaging, so the overall green status alone is insufficient.
+3. Download `whence-windows` or `whence-macos` from that run's Artifacts, unzip it, and verify the version and architecture against the table. Both Mac files share one artifact. Old artifacts represent only their original code.
+4. Record the commit SHA, run number, filename, and checksum before testing. A successful build establishes that files were produced; installation and first launch still require machine testing.
 
-After installation the displayed name is 来处. The application inside the disk image is named 来处.
+**First launch on macOS:** Download the dmg for your chip and drag 来处.app into Applications before opening it. If macOS blocks it because the developer cannot be verified, first confirm the source and file integrity. Follow [Apple's instructions](https://support.apple.com/en-us/102445): after trying to open the app, go to **System Settings → Privacy & Security → Open Anyway**, then confirm. Controls vary by macOS version, and managed computers may prohibit exceptions. If the alert reports damage or malware, or no override is available, retain the message, stop the acceptance check, and recheck the file or report it to the maintainer. Disabling system protection is not an installation step.
 
-The first time you open it on a Mac, do not rely on a double-click. Control-click or right-click 来处, choose Open, then confirm Open in the dialog. macOS says the developer cannot be verified, because the package is not notarized. After you confirm once, later launches can use a double-click.
+**First launch on Windows:** SmartScreen may display “Windows protected your PC” during installation or launch. After checking the source, use **More info → Run anyway** only when Windows offers those choices. [Organization policies may block proceeding](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/available-settings), so installation cannot be promised on such machines. Record the actual prompt and outcome.
 
-Windows SmartScreen may say “Windows protected your PC” during install or the first launch. Choose More info, then Run anyway. The installer has no certificate. Continue only when you trust the file you downloaded from the Actions run above.
+### Data locations and migration
 
-The installed app does not use `studio/.native-profile/`. Its files are in a user-data folder named `whence`: `%APPDATA%\whence` on Windows and `~/Library/Application Support/whence` on macOS. The two profiles are not merged. `field`, `field://`, and the IndexedDB name `field-creator-workspace` are unchanged.
+The three launch methods use separate profiles, without automatic merging:
+
+| Launch method | Default data location |
+| --- | --- |
+| Source: `npm start` / `npm run dev` | `studio/.native-profile/` inside the repository |
+| 来处 installed through NSIS / dmg | Windows: `%APPDATA%\whence`; macOS: `~/Library/Application Support/whence` |
+| Windows setup folder's `启动来处.cmd` | `profile/` inside that folder |
+
+When launching an NSIS / dmg installation directly, `CANVAS_USER_DATA` can explicitly select another profile. The source launcher uses its `--user-data` argument; the Windows folder's launcher explicitly selects its own `profile/`. Check the launch method rather than assuming the same environment variable overrides every entry point.
+
+`field`, `field://`, `.field.json`, and the IndexedDB name `field-creator-workspace` remain compatible. The profile directory and page origin also affect browser storage visibility, so preserving these identifiers does not establish that copying a database file is a complete migration.
+
+Installations and Windows setup folders keep the local page's port in `desktop-origin.json` inside the profile, reusing it after restarts and upgrades. Preserve this file when backing up the whole profile; do not delete it or copy only `IndexedDB/`. If the port is occupied, the record is invalid, or a database exists without an address record, startup stops and keeps the data. Restore a complete backup or close the program occupying the port before retrying. Earlier test packages that used a `file://` page do not automatically migrate their database to the new local address. First produce and verify a reopenable export in the old version, then import it into an independent new profile.
+
+To migrate:
+
+1. Wait for saving to complete in the old version, then export each canvas you need. Use “便携画布文件” (Portable canvas file) for small canvases, or “另存完整画布目录” (Save a complete canvas directory) for large videos. Confirm the exports, quit the old app, and keep a separate backup of its profile.
+2. Start the new version with an independent new profile and import or open the exported canvases. Do not let two app processes write to the same profile.
+3. Verify notes, drafts and saved versions, source references, images, videos, and timestamps. Quit and reopen the new app, then confirm that content and media remain available before retiring old copies.
+4. Configure the translation key and “本机工具” (Local tools) again in the new environment. Keys use operating-system encryption and tool paths belong to the old computer. Canvas export does not migrate these settings; copying a profile does not guarantee they work on another computer.
+
+Back up before uninstalling, replacing an installation directory, or moving computers. If the first launch shows an empty canvas, check the profile location before overwriting any old data.
+
+If an older directory export is missing image files, the fixed version refuses to open it as a complete canvas. Keep the original data and return to its workspace to create and verify a fresh backup; a missing file cannot be recovered from its reference alone.
 
 If the Electron download fails, restore network access and retry with `npm run runtime:install`. When using a network proxy, ensure the terminal's Node.js process can also reach GitHub.
-
-Passing tests does not establish compatibility with every video site, hardware configuration, or operating system.
 
 ## 2. Start with an example canvas
 
@@ -115,6 +139,14 @@ Open “导出” (Export) and choose an output for your purpose:
 
 Check the success message and open the exported file. For a canvas backup, reopen it and confirm that text and key media can be read. A filename alone does not establish that the backup is complete. Confirm you have a usable copy before clearing application or browser data.
 
+## Windows setup folder
+
+The existing `npm run package:win` command remains available. On Windows it builds 来处 and places Python, FFmpeg, the speech model, and image-text recognition in `output/windows-setup/来处/`. Preparing it requires Node.js 24, network access for dependencies, and a usable model under `%USERPROFILE%\.cache\faster-whisper\large-v3`; the model is about 3 GB. This command creates a movable folder and is tested separately from the NSIS installer produced by `npm run dist`.
+
+Give testers the whole folder. Double-clicking 「安装并检查.cmd」 checks the app, speech transcription, and image text, and creates a desktop shortcut if one is absent. The translation key can be entered later. Launching through 「启动来处.cmd」 stores canvases in the folder's `profile/`.
+
+If the output's `profile/` already contains files, rebuilding stops. Close 来处, export and verify backups, then move the whole old 来处 folder elsewhere; do not clear `profile/` directly. The build-time self-check does not replace installation, media-feature, and restart-persistence checks on the target computer.
+
 ## Optional: video downloads and local transcription
 
 Basic notes, writing, and canvas organization do not require Python. Video link downloads and automatic speech recognition need additional tools and use the desktop entry point.
@@ -127,7 +159,7 @@ Basic notes, writing, and canvas organization do not require Python. Video link 
 | FFmpeg and ffprobe | Process media and inspect its metadata. Both executables are required. |
 | A local Whisper model | Supplies the model files for transcription. These are not included in the source repository. |
 
-Python packages must be installed in the environment the application actually uses. The media tools currently accept the following environment variables. Set them before launching the app and restart after changing them:
+Python packages must be installed in the environment the application actually uses. Set the locations under “本机工具” in the sidebar. Saving takes effect immediately and does not require a restart. A blank field uses the environment variable below; if that is also unset, the computer’s default location is used. Set environment variables before launch:
 
 | Variable | What it points to |
 | --- | --- |
@@ -136,23 +168,25 @@ Python packages must be installed in the environment the application actually us
 | `CANVAS_FFPROBE` | The ffprobe executable. |
 | `CANVAS_MODEL` | A local model directory compatible with `faster-whisper`. |
 
-When these variables are unset, Windows keeps the AppData defaults for Python 3.12, FFmpeg, and ffprobe. macOS and Linux default to `python3`, `ffmpeg`, and `ffprobe`. On every system the model directory defaults to `~/.cache/faster-whisper/large-v3`. Non-Windows systems are no longer blocked by a hard-coded `.exe` path. That does not mean video download or transcription has been verified on macOS or Linux.
+For source or NSIS / dmg runs with no saved Local tools settings, no variables above, and no `CANVAS_RUNTIME`, Windows uses the AppData defaults for Python 3.12, FFmpeg, and ffprobe. macOS and Linux use `python3`, `ffmpeg`, and `ffprobe`; the model directory defaults to `~/.cache/faster-whisper/large-v3`. The Windows setup folder uses its bundled `runtime/`. Non-Windows systems are no longer blocked by a hard-coded `.exe` path. That does not mean video download or transcription has been verified on macOS or Linux.
 
-Install and configure these dependencies separately: `npm ci` does not install Python tools or download a model. Model size, processing speed, and available compute devices depend on your environment. This workflow has not yet been verified end to end on a fresh machine.
+The source and NSIS / dmg test packages need these dependencies installed and configured separately: `npm ci` does not install Python tools or download a model. The Windows setup folder uses its bundled components. Model size, processing speed, and available compute devices depend on your environment. This workflow has not yet been verified end to end on a fresh machine.
 
 Once configured, submit a link through “导入 → 视频链接” (Import → Video link), then follow the interface to download and transcribe. Review and correct automatically recognized text. You can also organize existing subtitles. Downloads contact the source site; login requirements, access restrictions, expired links, or deleted content can prevent retrieval. Not every site is guaranteed to work. If a download fails, keep the source link and check the reason shown on its task card.
 
 ## Optional: translate English into Chinese
 
-English in notes, excerpts, drafts, and video transcripts can be translated into Simplified Chinese in the desktop app. The source stays where it is. The translation is stored on the same card or the same transcript line. Opening the app in a browser does not offer this.
+English in notes, excerpts, drafts, and video transcripts can be translated into Simplified Chinese in the desktop app. The source stays where it is. The translation is stored on the same card or the same transcript line. Opening the app in a browser does not offer this. After a transcript is translated, it can switch between the original and the Chinese script, and it opens on the Chinese script. Excerpts placed on the canvas prefer the Chinese line; a line without a translation keeps its original sentence.
 
-The desktop app calls an external API only after an API key is configured. 来处 has no built-in account and does not write the key into the canvas or the source tree. Set the variables before launching the desktop app, and restart after changing them:
+Open “翻译密钥” at the bottom of the sidebar, enter the API key, and save. The key is encrypted with the operating system and kept in this computer’s 来处 profile. It is not written into a canvas or an export. Saving does not require a restart. Leave the address and model empty to use the defaults below.
+
+The environment variables still work when nothing has been saved in the app. A key saved in the app takes priority.
 
 | Variable | Purpose |
 | --- | --- |
-| `CANVAS_TRANSLATE_API_KEY` | Required. The API key. |
-| `CANVAS_TRANSLATE_BASE_URL` | Optional. Defaults to `https://api.deepseek.com`. A full URL that already ends in `/chat/completions` is also accepted. Do not put the key in the URL. |
-| `CANVAS_TRANSLATE_MODEL` | Optional. Defaults to `deepseek-v4-flash`. |
+| `CANVAS_TRANSLATE_API_KEY` | Used when no key has been saved in the app. |
+| `CANVAS_TRANSLATE_BASE_URL` | Optional. Defaults to `https://api.deepseek.com`. A full URL that already ends in `/chat/completions` is also accepted, and the same value can be entered under “翻译密钥”. Do not put the key in the URL. |
+| `CANVAS_TRANSLATE_MODEL` | Optional. Defaults to `deepseek-v4-flash`. It can also be entered under “翻译密钥”. |
 
 The values below are placeholders. Do not commit a real key:
 
@@ -187,8 +221,8 @@ English content shows “译成中文”. A partial translation offers “继续
 | `npm ci` fails | Confirm the repository root, Node 24, and network access for dependency downloads. Keep the actual error output. |
 | `npm start` fails | Confirm that `npm run build` succeeded, then inspect the terminal error. |
 | The canvas is read-only | Check whether another browser tab has the same workspace open. Starting the desktop app again returns to the existing window. |
-| Downloads or transcription fail | Check the Python environment, tool paths, model availability, and the task card's error message. |
-| English translation fails | Check that `CANVAS_TRANSLATE_API_KEY` was set before the desktop app started, and that the base URL, model, and the reason shown in the interface are right. Do not send the key to anyone. |
+| Downloads or transcription fail | Open “本机工具” in the sidebar, fill in Python, FFmpeg, ffprobe, and the speech-model directory, then choose “检查”. Also read the reason on the task card. |
+| English translation fails | Check that a key is saved under “翻译密钥”, or that the environment variable was set before launch, and that the base URL, model, and the reason shown in the interface are right. Do not send the key to anyone. |
 | Portable export exceeds its limit | Use “另存完整画布目录” in the desktop app and confirm that the media is still readable. |
 
 When reporting a problem, include the version, operating system, steps, expected result, and actual error. Remove personal paths, private content, and credentials from screenshots and logs.

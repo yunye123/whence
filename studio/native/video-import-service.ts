@@ -6,10 +6,13 @@ import { ProjectStore } from '../../electron/store';
 import { detectTools, importMedia, transcribeMedia } from '../../electron/media';
 import type { Asset, ProjectState, Source, Transcript } from '../../shared/types';
 import { downloadVideo, normalizeVideoInput, xPostSourceFields, type DownloadOptions, type XVideoSource } from './download';
+import { imageNoteText, tidyImageText } from './page-media';
+import { recognizeImages } from './image-text';
 import { normalizeXLink, type XPost } from '../shared/x-import';
 import { VIDEO_IMPORT_TERMINAL, type VideoImportInput, type VideoImportStage, type VideoImportTask } from './contracts';
 import { readingLines } from './transcript-sentences';
 import { TRANSCRIBE_STARTING, transcribeProgressMessage } from './transcribe-progress';
+import { IMPORT_MEDIA_GATES, missingToolsMessage, TRANSCRIPTION_GATES, YT_DLP_DOWNLOAD_GATES } from './transcription-readiness';
 
 interface TaskRecord extends VideoImportTask { key: string; localFile?: string; sourceOnly?: boolean }
 export interface VideoImportServiceOptions {
@@ -236,6 +239,18 @@ export class VideoImportService {
     this.queue = [];
   }
   private checkAbort(signal: AbortSignal) { if (signal.aborted) throw Object.assign(new Error('任务已取消'), { name: 'AbortError' }); }
+  private async checkedTools(signal: AbortSignal) {
+    this.checkAbort(signal);
+    try { return await (this.options.detectTools || detectTools)(); }
+    catch (error) {
+      if (signal.aborted) throw error;
+      throw new Error('没有检查成本机的转写工具。请打开侧栏「本机工具」再检查一次。');
+    }
+  }
+  private async gap(signal: AbortSignal, names: readonly string[], cache: { tools?: Awaited<ReturnType<typeof detectTools>> }): Promise<string | null> {
+    if (!cache.tools) cache.tools = await this.checkedTools(signal);
+    return missingToolsMessage(cache.tools.checks, names);
+  }
   private progress(task: TaskRecord, status: VideoImportStage, progress: number, message: string) {
     if (this.closing || this.controllers.get(task.id)?.signal.aborted) return;
     const rounded = Math.max(0, Math.min(99, Math.round(progress)));
@@ -269,12 +284,61 @@ export class VideoImportService {
     } finally { this.running = false; }
   }
 
+  private async importImages(task: TaskRecord, source: { id: string }, downloaded: { imageFiles?: string[]; source: Partial<XVideoSource>; description?: string }, signal: AbortSignal) {
+    const files = downloaded.imageFiles || [];
+    if (!files.length) throw new Error('公开页没有返回可下载的图片。');
+    this.progress(task, 'processing', 8, '正在识别图片上的文字');
+    const recognized = await recognizeImages(files, signal);
+    this.checkAbort(signal);
+    const pages = files.map((_file, index) => tidyImageText(recognized.texts[index] || ''));
+    const assets: Asset[] = [];
+    for (let index = 0; index < files.length; index++) {
+      this.progress(task, 'processing', 30 + 50 * index / files.length, `正在保存图片（${index + 1}/${files.length}）`);
+      const imported = await (this.options.importMedia || importMedia)(files[index], this.store.directory, { signal });
+      this.checkAbort(signal);
+      if (imported.kind !== 'image') throw new Error('链接取得的文件不是图片。');
+      assets.push({ ...imported, id: randomUUID(), sourceId: source.id, name: `${downloaded.source.title || task.platform} ${index + 1}`.slice(0, 500), createdAt: now() });
+    }
+    const title = String(downloaded.source.title || `${task.platform}图文`).replace(/\s*[-–|]\s*(抖音|小红书).*$/, '').trim().slice(0, 500) || `${task.platform}图文`;
+    const author = String(downloaded.source.author || '').trim().slice(0, 500);
+    const description = downloaded.description?.trim().slice(0, 20_000);
+    const body = imageNoteText({ ...(author ? { author } : {}), ...(description ? { description } : {}), pages });
+    const recognizedCount = pages.filter(page => page.trim()).length;
+    const message = !recognized.available
+      ? `已导入 ${files.length} 张图片。识图程序没找到，图片上的文字还没有识别。请重新运行安装目录里的「安装并检查」。`
+      : recognizedCount ? `已导入 ${files.length} 张图片，并识别了其中 ${recognizedCount} 张上的文字。` : `已导入 ${files.length} 张图片。没有识别到图片上的文字。`;
+    const library = this.store.state;
+    const carried = {
+      sourceUrl: task.url, sourceTitle: title, ...(author ? { sourceAuthor: author } : {}), sourceOriginalText: task.originalText,
+      nativeProjectId: library.id, nativeDirectory: library.directory, nativeSourceId: source.id, nativeImportJobId: task.id, collectedAt: now(),
+    };
+    const companions = assets.map((asset, index) => ({
+      id: randomUUID(),
+      data: {
+        kind: 'image' as const, title: `${index + 1} ${title}`.slice(0, 500), body: (pages[index] || '这一张没有识别到文字。').slice(0, 300_000),
+        url: mediaUrl(library.id, asset.path), ...(asset.poster ? { poster: mediaUrl(library.id, asset.poster) } : {}), ...carried,
+      },
+    }));
+    const card = {
+      kind: 'note' as const, title, body, pictures: companions.map(item => item.data.url).filter((url): url is string => !!url),
+      ...carried, ...(description ? { sourceDescription: description } : {}), sourceStatus: '已从公开页保存图片',
+    };
+    if (description) this.descriptions.set(source.id, description);
+    this.store.commit(state => {
+      for (const asset of assets) state.assets.push(asset);
+      const item = state.sources.find(entry => entry.id === source.id);
+      if (item) Object.assign(item, downloaded.source, { id: item.id, url: task.url, originalText: task.originalText, status: '已导入', error: undefined,
+        title: title.slice(0, 2000), author: author.slice(0, 2000) });
+    });
+    this.update(task, { sourceId: source.id, status: 'completed', progress: 100, message, card, companions, error: undefined });
+  }
+
   private async reusableAsset(task: TaskRecord): Promise<Asset | undefined> {
     const state = this.store.state;
     const sourceIds = new Set(state.sources.filter(source => {
       try { return normalizeVideoInput(source.url).key === task.key; } catch { return false; }
     }).map(source => source.id));
-    const candidates = state.assets.filter(asset => asset.id === task.assetId || (asset.sourceId && sourceIds.has(asset.sourceId))).reverse();
+    const candidates = state.assets.filter(asset => asset.kind === 'video' && (asset.id === task.assetId || (asset.sourceId && sourceIds.has(asset.sourceId)))).reverse();
     for (const asset of candidates) {
       try { if ((await fs.stat(path.join(this.store.directory, asset.path))).isFile()) return asset; } catch { /* A deleted cache will be downloaded again. */ }
     }
@@ -349,6 +413,7 @@ export class VideoImportService {
   private async run(task: TaskRecord, signal: AbortSignal) {
     let asset = await this.reusableAsset(task);
     let sourceWarning: string | undefined;
+    const cache: { tools?: Awaited<ReturnType<typeof detectTools>> } = {};
     this.checkAbort(signal);
     if (task.sourceOnly && !asset) throw new Error('已下载的视频文件已缺失，暂不能只补正文；未重新下载视频。');
     if (asset) {
@@ -360,6 +425,8 @@ export class VideoImportService {
         return;
       }
     } else if (task.localFile) {
+      const prep = await this.gap(signal, IMPORT_MEDIA_GATES, cache);
+      if (prep) { this.update(task, { status: 'failed', message: prep, error: prep }); return; }
       const file = path.resolve(task.localFile), directory = path.resolve(this.store.directory, 'cache', 'local-inputs');
       if (path.dirname(file) !== directory || !/^[a-f0-9]{64}\.(mp4|webm|mov|m4v|ogv)$/.test(path.basename(file))) throw new Error('本机视频记录无效，请重新粘贴视频。');
       this.progress(task, 'processing', 0, '正在准备本机视频');
@@ -368,6 +435,12 @@ export class VideoImportService {
       asset = { ...imported, name: task.originalText, id: randomUUID(), createdAt: now() };
       this.store.commit(state => { state.assets.push(asset!); }); this.update(task, { assetId: asset.id });
     } else {
+      // Bilibili and YouTube fail inside yt-dlp when a tool is missing. Say which one first.
+      // Douyin and Xiaohongshu keep their hidden-window download and the error text that path already uses.
+      if (task.platform === 'B站' || task.platform === 'YouTube') {
+        const gap = await this.gap(signal, YT_DLP_DOWNLOAD_GATES, cache);
+        if (gap) { this.update(task, { status: 'failed', message: gap, error: gap }); return; }
+      }
       this.progress(task, 'downloading', 0, '正在解析视频链接');
       let source = this.store.state.sources.find(item => { try { return normalizeVideoInput(item.url).key === task.key; } catch { return false; } });
       if (!source) {
@@ -381,7 +454,13 @@ export class VideoImportService {
       });
       try {
         this.checkAbort(signal);
+        if (downloaded.imageFiles?.length) {
+          await this.importImages(task, source, downloaded, signal);
+          return;
+        }
         this.progress(task, 'processing', 0, '视频已下载，正在准备播放画面');
+        const prep = await this.gap(signal, IMPORT_MEDIA_GATES, cache);
+        if (prep) { this.update(task, { status: 'failed', message: prep, error: prep }); return; }
         const imported = await (this.options.importMedia || importMedia)(downloaded.filePath, this.store.directory, {
           signal, onProgress: (progress, message) => this.progress(task, 'processing', progress, message),
         });
@@ -413,11 +492,14 @@ export class VideoImportService {
     if (existing) {
       this.update(task, { status: 'completed', progress: 100, message: withSourceWarning('已复用本机视频与逐字稿。'), card: this.card(task, asset), asr: { engine: existing.engine, device: existing.device, elapsedSeconds: existing.elapsedSeconds } }); return;
     }
+    const tools = cache.tools ?? await this.checkedTools(signal);
+    const gap = missingToolsMessage(tools.checks, TRANSCRIPTION_GATES);
+    if (gap) {
+      const message = `视频已在画布上，还不能转写。${gap}`;
+      this.update(task, { status: 'failed', progress: 100, message, error: message, card: this.card(task, asset) });
+      return;
+    }
     this.progress(task, 'transcribing', 0, TRANSCRIBE_STARTING);
-    const tools = await (this.options.detectTools || detectTools)();
-    this.checkAbort(signal);
-    const missing = tools.checks.filter(check => ['Python', 'FFmpeg', 'ffprobe', '转写依赖', '本地模型'].includes(check.name) && !check.ok);
-    if (missing.length) throw new Error(`本机转写环境尚未就绪：${missing.map(check => `${check.name.replace('本地', '本机')}（${check.detail}）`).join('；')}`);
     const result = await (this.options.transcribeMedia || transcribeMedia)(asset, this.store.directory, tools, {
       // CORE-12: “转写中 0:12 / 2:41”, never the device, batch size or a raw GPU error.
       signal, onProgress: (progress, message) => this.progress(task, 'transcribing', progress, transcribeProgressMessage(message, asset.durationMs / 1000)),
