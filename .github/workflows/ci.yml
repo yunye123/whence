@@ -5,7 +5,70 @@ on:
 permissions:
   contents: read
 jobs:
+  pr-coverage:
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: read
+    outputs:
+      covered: ${{ steps.check.outputs.result }}
+    steps:
+      - id: check
+        uses: actions/github-script@v8
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          script: |
+            const repo = context.repo;
+            const branch = context.ref.slice('refs/heads/'.length);
+            const repositoryId = context.payload.repository.id;
+
+            try {
+              const { data: push } = await github.rest.actions.getWorkflowRun({
+                ...repo, run_id: context.runId,
+              });
+              const { data: pulls } = await github.rest.pulls.list({
+                ...repo, state: 'open', head: `${repo.owner}:${branch}`, per_page: 100,
+              });
+              const pushedAt = Date.parse(push.created_at);
+              const openPulls = new Set(pulls.filter(pr =>
+                pr.head.repo?.id === repositoryId && Date.parse(pr.created_at) < pushedAt
+              ).map(pr => pr.number));
+              if (!openPulls.size) return false;
+
+              // The push and PR runs can be created in either order.
+              const createdAfter = new Date(pushedAt - 30_000).toISOString();
+              for (let attempt = 0; attempt < 7; attempt++) {
+                if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 5000));
+                const { data: { workflow_runs: runs } } = await github.rest.actions.listWorkflowRuns({
+                  ...repo, workflow_id: push.workflow_id, event: 'pull_request',
+                  branch, head_sha: context.sha, created: `>=${createdAfter}`,
+                });
+                for (const run of runs) {
+                  if (run.conclusion === 'cancelled' || !run.pull_requests?.some(pr =>
+                    openPulls.has(pr.number) && pr.head.sha === context.sha
+                  )) continue;
+
+                  const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+                    ...repo, run_id: run.id, per_page: 100,
+                  });
+                  if (jobs.some(job => job.name === 'windows' && (
+                    job.status === 'in_progress' || ['success', 'failure'].includes(job.conclusion)
+                  ))) {
+                    core.info(`PR run ${run.id} covers Windows tests for ${context.sha}.`);
+                    return true;
+                  }
+                }
+              }
+            } catch (error) {
+              core.warning(`Could not confirm PR coverage: ${error.message}`);
+            }
+            return false;
   windows:
+    needs: pr-coverage
+    name: ${{ needs.pr-coverage.outputs.covered == 'true' && 'windows (covered by pull request)' || 'windows' }}
+    if: ${{ !cancelled() && needs.pr-coverage.outputs.covered != 'true' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
