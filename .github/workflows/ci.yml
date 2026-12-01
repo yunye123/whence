@@ -35,7 +35,10 @@ jobs:
               const openPulls = new Set(pulls.filter(pr =>
                 pr.head.repo?.id === repositoryId && Date.parse(pr.created_at) < pushedAt
               ).map(pr => pr.number));
-              if (!openPulls.size) return false;
+              if (!openPulls.size) {
+                core.info('No existing pull request found for this branch.');
+                return false;
+              }
 
               // The push and PR runs can be created in either order.
               const createdAfter = new Date(pushedAt - 30_000).toISOString();
@@ -61,6 +64,7 @@ jobs:
                   }
                 }
               }
+              core.info(`No matching PR Windows job was confirmed for ${context.sha}.`);
             } catch (error) {
               core.warning(`Could not confirm PR coverage: ${error.message}`);
             }
