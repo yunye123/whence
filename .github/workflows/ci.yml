@@ -71,7 +71,7 @@ jobs:
             return false;
   windows:
     needs: pr-coverage
-    name: ${{ needs.pr-coverage.outputs.covered == 'true' && 'windows (covered by pull request)' || 'windows' }}
+    # Also run when the coverage lookup is skipped or fails.
     if: ${{ !cancelled() && needs.pr-coverage.outputs.covered != 'true' }}
     runs-on: windows-latest
     steps:
