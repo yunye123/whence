@@ -57,14 +57,22 @@ function desktopWindow(): BrowserWindow {
   return current;
 }
 
-async function materialFromProject(node: BoardNode): Promise<{ path: string; name: string; mime: string } | undefined> {
-  const managed = videoImports?.projectForMedia(String(node.data.nativeProjectId));
+async function materialFromProject(node: BoardNode, sourceUrl?: string): Promise<{ path: string; name: string; mime: string } | undefined> {
+  let projectId = node.data.nativeProjectId, relative: string | undefined;
+  if (sourceUrl) {
+    const url = new URL(sourceUrl);
+    if (url.protocol !== 'media:' || url.username || url.password || url.search || url.hash) return undefined;
+    relative = decodeURIComponent(url.pathname.slice(1)).replace(/\\/g, '/');
+    if (!/^(media|cache)\//.test(relative) || relative.split('/').some(part => part === '.' || part === '..')) return undefined;
+    projectId = url.hostname;
+  }
+  const managed = videoImports?.projectForMedia(String(projectId));
   const legacy = legacyProject();
-  const target = managed ?? (legacy?.state.id === node.data.nativeProjectId ? legacy : undefined);
-  const asset = target?.state.assets.find(item => item.id === node.data.nativeAssetId);
+  const target = managed ?? (legacy?.state.id === projectId ? legacy : undefined);
+  const asset = target?.state.assets.find(item => relative === undefined ? item.id === node.data.nativeAssetId : item.path === relative || item.proxy === relative);
   if (!target || !asset) return undefined;
   const root = await fs.realpath(target.state.directory);
-  const file = await fs.realpath(path.join(root, asset.proxy || asset.path));
+  const file = await fs.realpath(path.join(root, relative ?? (asset.proxy || asset.path)));
   if (!file.toLowerCase().startsWith((root + path.sep).toLowerCase())) throw new Error('素材不在原项目中。');
   const extension = path.extname(file).toLowerCase();
   return { path: file, name: asset.name, mime: MATERIAL_MIME[extension] || (asset.kind === 'video' ? 'video/mp4' : 'image/png') };

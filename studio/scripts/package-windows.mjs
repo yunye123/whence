@@ -19,6 +19,20 @@ export function pythonPth(original) {
   return `${zip}\r\n.\r\nLib\\site-packages\r\nimport site\r\n`;
 }
 
+export async function assertEmptyProfile(directory) {
+  const profile = path.join(directory, 'profile');
+  let entries;
+  try {
+    entries = await fs.readdir(profile);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
+  }
+  if (entries.length) {
+    throw new Error(`输出目录已有用户资料，已停止打包：${profile}。请先关闭来处、导出并检查备份，再把旧的来处文件夹移到其他位置。`);
+  }
+}
+
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: 'inherit', windowsHide: true, ...options });
@@ -123,11 +137,14 @@ async function copyTree(source, destination) {
 
 async function assemble() {
   if (process.platform !== 'win32') throw new Error('这个安装包只在 Windows 上制作。');
+  await assertEmptyProfile(installRoot);
+  const rootPackage = JSON.parse(await fs.readFile(path.join(repoRoot, 'package.json'), 'utf8'));
   if (!process.env.WHENCE_SKIP_BUILD) {
     console.log('正在构建来处');
     await run('cmd.exe', ['/d', '/s', '/c', 'npm run build'], { cwd: repoRoot });
   }
   console.log('正在整理安装目录');
+  await assertEmptyProfile(installRoot);
   await fs.rm(installRoot, { recursive: true, force: true });
   await fs.mkdir(installRoot, { recursive: true });
   await fs.cp(path.join(repoRoot, 'node_modules', 'electron', 'dist'), installRoot, { recursive: true });
@@ -158,7 +175,7 @@ async function assemble() {
   await fs.cp(modelSource, path.join(runtime, 'models', 'faster-whisper', 'large-v3'), { recursive: true });
   await fs.mkdir(path.join(installRoot, 'profile'), { recursive: true });
   await fs.writeFile(path.join(runtime, 'installed.json'), JSON.stringify({
-    product: 'laichu', version: '0.1.0', model: 'faster-whisper-large-v3', ocr: 'rapidocr', translation: 'later',
+    product: 'laichu', version: rootPackage.version, model: 'faster-whisper-large-v3', ocr: 'rapidocr', translation: 'later',
   }, null, 2));
   await fs.writeFile(path.join(installRoot, '请先读我.txt'), `\uFEFF把整个「来处」文件夹交给对方，不要只发其中一个文件。
 对方双击「安装并检查.cmd」。它会检查程序、语音转文字和识图，并在桌面没有旧图标时放上「来处」。

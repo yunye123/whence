@@ -2,7 +2,7 @@
 
 [English](GETTING_STARTED.en.md) · [返回介绍](../README.md)
 
-本指南适用于 **MVP 0.1.0**。应用界面为简体中文。Windows 11 已有实际运行验证；macOS、Linux 以及全新机器上的视频下载与自动转写流程暂未验证。
+本指南适用于 **0.2.0 安装包测试版，尚未正式发布**。应用界面为简体中文。已有的 Windows 11 源码运行记录属于[历史版本验证](VALIDATION.md)；0.2.0 的 Windows x64、macOS Intel 和 Apple 芯片安装与首次启动仍需分别验收。Linux 和全新机器上的高级媒体流程暂未验证。
 
 ## 1. 准备与启动
 
@@ -21,7 +21,7 @@ npm run build
 npm start
 ```
 
-`npm ci` 按锁文件安装依赖，需要网络；Electron 下载也可能受网络影响。`npm run build` 构建应用，`npm start` 打开桌面窗口。这些命令不会生成签名安装包。
+`npm ci` 按锁文件安装依赖，需要网络；Electron 下载也可能受网络影响。`npm run build` 构建应用，`npm start` 打开桌面窗口。`npm run build` 本身不是安装包。
 
 需要修改源码时，在根目录运行：
 
@@ -37,11 +37,67 @@ npm test
 
 测试中的浏览器契约检查在未设置 `FIELD_TEST_CHANNEL` 时使用 Playwright 自带的 Chromium；设置该变量后仍走指定通道。执行 `npm run build` 后，可运行 `npm run test:e2e` 完成桌面核心流程检查：它会打开独立测试窗口，在忽略的 `studio/output/` 内保存临时资料与报告，并使用本机端口 5198。
 
-日常资料保存在 `studio/.native-profile/`，不会提交到 Git。迁移电脑或更新源码前请导出备份。首次构建后也可双击根目录的 `Start Whence.cmd` 启动。
+`npm start` 和 `npm run dev` 默认把日常资料保存在 `studio/.native-profile/`。可通过启动参数 `--user-data` 指定其他目录，例如 `npm start -- --user-data /path/to/profile`。迁移电脑或替换源码目录前请导出备份。首次构建后也可双击根目录的 `Start Whence.cmd`，它仍从源码目录启动应用。
+
+### 未签名安装包
+
+本节介绍 `npm run dist` 生成的 NSIS / dmg 测试包。这些包包含基础画布应用，不附带 Python、FFmpeg、OCR 运行环境或语音模型。需要自带这些工具的 Windows 文件夹时，见下文的 [Windows 目录包](#windows-目录包)。
+
+在 Windows 或 macOS 的源码根目录运行：
+
+```sh
+npm run dist
+```
+
+它会先构建应用，再在 `release/` 生成对应系统的文件：
+
+| 制作系统 | 产物 |
+| --- | --- |
+| Windows | NSIS 安装包，仅 x64：`whence-0.2.0-win-x64.exe` |
+| macOS | `whence-0.2.0-mac-x64.dmg`（Intel）与 `whence-0.2.0-mac-arm64.dmg`（Apple 芯片） |
+| Linux | 不能通过此命令生成上述安装包；须在对应系统制作，或下载 Actions 产物。 |
+
+安装包没有受信任的 Windows 代码签名、Apple Developer ID 或 Apple 公证，也没有应用内自动更新。当前 0.2.0 用于测试，尚无正式版本发布；已有的 `v0.1.0` 标签与历史发布保持不变。
+
+下载与核对：
+
+1. 打开 [GitHub Actions](https://github.com/yunye123/whence/actions)，进入 **Build and test** 工作流中对应提交的运行。
+2. 核对提交 SHA、运行结果，以及 `package-windows`、`package-macos` 任务。普通分支的 push 运行可能跳过打包，不能只看整体绿色状态。
+3. 从该运行的 Artifacts 下载 `whence-windows` 或 `whence-macos`，解压并核对上表中的版本与架构。两种 Mac 文件放在同一个 artifact 中。旧提交的产物只代表旧代码。
+4. 测试前记录提交 SHA、运行编号、文件名和文件校验值。构建成功只说明文件已生成，安装与首次启动仍需实机验证。
+
+**macOS 首次启动：** 下载适合芯片的 dmg，将「来处.app」拖入“应用程序”后再启动。若系统因开发者未验证而拦截，确认文件来源与完整性后，可按 [Apple 的说明](https://support.apple.com/en-us/102445)，在尝试打开之后进入“系统设置 → 隐私与安全性”，选择“仍要打开 / Open Anyway”，再确认。不同 macOS 版本的按钮可能不同，受管理的电脑也可能禁止例外。若提示文件损坏、恶意软件或没有可用的打开选项，保留提示并停止验收，重新核查文件或向维护者报告；不把关闭系统防护作为安装步骤。
+
+**Windows 首次启动：** 安装或启动时可能出现 SmartScreen 的“Windows 已保护你的电脑”。核对来源后，只有在系统提供选项时，才可选择“更多信息 → 仍要运行”。[组织策略可能禁止继续](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/available-settings)，这类机器不能承诺可安装。请记录实际提示与结果。
+
+### 资料目录与旧数据迁移
+
+三种启动方式各自使用资料目录，默认不会合并：
+
+| 启动方式 | 默认资料目录 |
+| --- | --- |
+| 源码 `npm start` / `npm run dev` | 仓库内 `studio/.native-profile/` |
+| NSIS / dmg 安装后的「来处」 | Windows：`%APPDATA%\whence`；macOS：`~/Library/Application Support/whence` |
+| Windows 目录包的「启动来处.cmd」 | 目录包内 `profile/` |
+
+直接启动 NSIS / dmg 安装后的程序时，可用 `CANVAS_USER_DATA` 显式指定其他资料目录。源码启动器使用自己的 `--user-data` 参数；Windows 目录包的启动脚本明确指定包内 `profile/`。请先确认使用的入口，不要假设设置同一个环境变量就会改变所有入口的行为。
+
+`field`、`field://`、`.field.json` 与 IndexedDB 名 `field-creator-workspace` 保持兼容。目录和页面来源也影响浏览器存储的可见性，因此保留这些标识不代表复制一个数据库文件就能完成迁移。
+
+安装版和 Windows 目录包在资料目录的 `desktop-origin.json` 中保存本机页面地址的端口，重启和升级时复用。备份整个资料目录时必须保留此文件，不要删除它或只复制 `IndexedDB/`。端口被占用、地址记录损坏，或已有数据库却缺少地址记录时，应用会停止启动并保留资料；恢复完整备份或关闭占用端口的程序后再试。旧测试包若使用 `file://` 页面，其数据库不会自动迁入新的本机地址，应先在旧版本完成可重开的导出，再导入独立的新资料目录。
+
+迁移时：
+
+1. 在旧版本中等待保存完成，逐张导出需要保留的画布。小画布可用“便携画布文件”；有大视频时用“另存完整画布目录”。确认导出完成后退出旧程序，另存一份旧资料目录备份。
+2. 启动新版本，使用独立的新资料目录，导入或打开导出的画布。不要让两个程序同时写同一份资料。
+3. 核对笔记、文稿及保存版本、摘录来源、图片、视频与时间点。退出再打开新版本，确认内容和媒体仍可读取；通过后再处理旧副本。
+4. 在新环境重新配置翻译密钥和“本机工具”。密钥受系统加密保护，工具路径属于原电脑；画布导出不迁移这些设置，直接复制资料目录也不保证跨机可用。
+
+卸载、替换安装目录或切换电脑前先完成上述备份。安装后第一次显示空画布时，先核对资料目录，不要覆盖旧资料。
+
+如果旧版导出的目录缺少图片文件，修复版会拒绝把它当成完整画布打开。请保留原资料，回到原工作区重新建立并核对备份；已经缺失的素材无法从一个空引用中恢复。
 
 Electron 下载失败时，网络恢复后运行 `npm run runtime:install` 重试。使用网络代理时，需让终端的 Node.js 进程也能访问 GitHub。
-
-测试通过不代表所有视频站点、硬件环境或操作系统都已验证。
 
 ## 2. 从一块示例画布开始
 
@@ -83,9 +139,13 @@ Electron 下载失败时，网络恢复后运行 `npm run runtime:install` 重�
 
 导出后确认成功提示，并打开文件检查。用于备份的画布应重新打开一次，确认文字和关键素材可读取。不要只凭生成了文件名就认定备份完整。清除应用或浏览器数据前，先确认已有可用副本。
 
-## Windows 安装包
+## Windows 目录包
 
-在仓库根目录运行 `npm run package:win`。它会构建来处，并把 Python、FFmpeg、语音模型和识图放进 `output/windows-setup/来处/`。把整个文件夹交给对方。对方双击「安装并检查.cmd」，会检查程序、语音转文字和识图，并在桌面没有旧的来处图标时放上一个。翻译接口密钥可以之后在侧栏填写。画布保存在该文件夹的 `profile` 里。
+已有的 `npm run package:win` 继续保留。它在 Windows 上构建来处，并把 Python、FFmpeg、语音模型和识图组件放入 `output/windows-setup/来处/`。制作前需准备 Node.js 24、依赖下载网络，以及 `%USERPROFILE%\.cache\faster-whisper\large-v3` 中可用的模型文件；该模型约 3 GB。这条命令生成可整体移动的文件夹，与 `npm run dist` 的 NSIS 安装器分别测试。
+
+把整个文件夹交给测试者。双击「安装并检查.cmd」会检查程序、语音转文字和识图，并在没有旧图标时创建桌面快捷方式。翻译接口密钥可稍后填写。通过「启动来处.cmd」启动时，画布保存在包内 `profile/`。
+
+重新制作前，若输出目录的 `profile/` 已有内容，脚本会停止。请先关闭来处，导出并核对备份，再把整个旧的「来处」文件夹移到其他位置；不要直接清空 `profile/`。制作时的自检不替代目标电脑上的安装、媒体功能和重启恢复验收。
 
 ## 可选：视频下载与本机转写
 
@@ -108,9 +168,9 @@ Python 包必须安装在应用实际使用的 Python 环境中。位置在侧�
 | `CANVAS_FFPROBE` | ffprobe 可执行文件。 |
 | `CANVAS_MODEL` | 兼容 `faster-whisper` 的本地模型目录。 |
 
-未设置这些变量时，Windows 仍用 AppData 中的 Python 3.12、FFmpeg 和 ffprobe；macOS 与 Linux 默认是 `python3`、`ffmpeg`、`ffprobe`。模型目录一律是 `~/.cache/faster-whisper/large-v3`。非 Windows 因此不再被写死的 `.exe` 路径挡住；这不表示视频下载或转写已在 macOS、Linux 上验收。
+源码或 NSIS / dmg 未配置“本机工具”、上述变量及 `CANVAS_RUNTIME` 时，Windows 使用 AppData 中的 Python 3.12、FFmpeg 和 ffprobe；macOS 与 Linux 默认是 `python3`、`ffmpeg`、`ffprobe`，模型目录默认是 `~/.cache/faster-whisper/large-v3`。Windows 目录包使用包内 `runtime/`。非 Windows 因此不再被写死的 `.exe` 路径挡住；这不表示视频下载或转写已在 macOS、Linux 上验收。
 
-这些依赖需要单独安装和配置，`npm ci` 不会安装 Python 工具或下载模型。模型大小、运行速度和可用计算设备取决于实际环境。本流程尚未在全新机器上完成端到端验证。
+源码和 NSIS / dmg 测试包需要单独安装、配置这些依赖，`npm ci` 不会安装 Python 工具或下载模型；Windows 目录包使用随包提供的组件。模型大小、运行速度和可用计算设备取决于实际环境。本流程尚未在全新机器上完成端到端验证。
 
 配置就绪后，可从“导入 → 视频链接”提交链接，再按界面提示下载并提取逐字稿。自动识别文字需要校对；也可以使用已有字幕进行整理。下载需要访问视频站点，站点登录、访问限制、过期或删除的内容均可能导致失败，不保证所有站点可用。下载失败时，先保留来源链接，再查看任务卡给出的原因。
 

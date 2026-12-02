@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { BoardStorage, type StoredMedia } from '../native/board-storage';
-import { createBoard, loadWorkspace, mergeFolderMedia, saveWorkspace, validateBoard } from '../src/storage';
+import { cardMediaIds, createBoard, exportLocalBoardDirectory, getMedia, loadWorkspace, mergeFolderMedia, openLocalBoard, pictureMediaId, saveMedia, saveWorkspace, validateBoard } from '../src/storage';
 import { createNode } from '../src/board-utils';
 import type { Board, Workspace } from '../src/model';
 
@@ -305,7 +305,7 @@ function mockBrowserStorage() {
     transaction(name) {
       const transaction: { oncomplete?: () => void; objectStore(): unknown } = {
         objectStore() { return {
-          put(value: unknown, key: string) { values.set(`${name}:${key}`, structuredClone(value)); },
+          put(value: unknown, key?: string) { values.set(`${name}:${key ?? (value as { id: string }).id}`, structuredClone(value)); },
           get(key: string) { const request: { result: unknown; onsuccess?: () => void } = { result: structuredClone(values.get(`${name}:${key}`)) }; queueMicrotask(() => request.onsuccess?.()); return request; },
         }; },
       }; queueMicrotask(() => transaction.oncomplete?.()); return transaction;
@@ -313,7 +313,7 @@ function mockBrowserStorage() {
   };
   const previousDatabase = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB'), previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { open() { const request: { result: unknown; onsuccess?: () => void } = { result: database }; queueMicrotask(() => request.onsuccess?.()); return request; } } });
-  return { values, setBridge(save: (id: string, board: Board, media: StoredMedia[]) => Promise<Board>) { Object.defineProperty(globalThis, 'window', { configurable: true, value: { fieldBoardStorage: { save } } }); }, restore() {
+  return { values, setBridge(save: (id: string, board: Board, media: StoredMedia[]) => Promise<Board>, extra: Record<string, unknown> = {}) { Object.defineProperty(globalThis, 'window', { configurable: true, value: { fieldBoardStorage: { save, ...extra } } }); }, restore() {
     database.onversionchange?.();
     if (previousDatabase) Object.defineProperty(globalThis, 'indexedDB', previousDatabase); else Reflect.deleteProperty(globalThis, 'indexedDB');
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow); else Reflect.deleteProperty(globalThis, 'window');
@@ -354,4 +354,73 @@ test('the full directory-normalized media board is written back to browser stora
     assert.equal(workspace.boards[0].nodes[0].data.url, 'media://normalize-library/source.mp4');
     assert.equal((await manifest(location.directory)).board.nodes[0].data.url, persisted?.boards[0].nodes[0].data.url);
   } finally { browser.restore(); await temporary.clean(); }
+});
+
+test('picture-list and body-only media survive renderer save, independent directory export and opening with an empty profile', async () => {
+  const temporary = await fixture(), browser = mockBrowserStorage();
+  try {
+    const firstBytes = new Uint8Array([137, 80, 78, 71, 1]), secondBytes = new Uint8Array([137, 80, 78, 71, 2]);
+    const first = await saveMedia(new Blob([firstBytes], { type: 'image/png' }), '第一张.png');
+    const second = await saveMedia(new Blob([secondBytes], { type: 'image/png' }), '正文图片.png');
+    const { location, board } = await create(temporary), note = createNode('note');
+    note.data.pictures = [`field-picture:${first.id}:1`];
+    note.data.body = `图片说明\n\n![第一张](field-picture:${first.id}:1)\n\n![仅在正文](field-picture:${second.id}:2)`;
+    board.nodes = [note];
+    const choice = await temporary.storage.choose(temporary.parent);
+    browser.setBridge((id, board, media) => temporary.storage.save(id, board, media), {
+      exportDirectory: (board: Board, media: StoredMedia[]) => temporary.storage.exportDirectory(board, media, choice.id),
+    });
+    await saveWorkspace({ schema: 1, activeBoardId: board.id, boards: [board] });
+    assert.equal((await manifest(location.directory)).media.length, 2);
+    const original = await fs.readFile(manifestFile(location.directory), 'utf8');
+    const exported = await exportLocalBoardDirectory(board); assert.equal(exported.status, 'saved'); if (exported.status !== 'saved') return;
+    const copy = await manifest(exported.directory), copyIds = cardMediaIds(copy.board.nodes[0].data);
+    assert.equal(copyIds.length, 2); assert.ok(copyIds.every(id => id !== first.id && id !== second.id));
+    assert.notEqual(pictureMediaId(copy.board.nodes[0].data.pictures[0]), first.id);
+    assert.deepEqual(new Uint8Array(await (await getMedia(first.id))!.blob.arrayBuffer()), firstBytes, 'an independent copy must not replace the original cache entry');
+    assert.equal(await fs.readFile(manifestFile(location.directory), 'utf8'), original);
+    browser.values.clear();
+    const fresh = new BoardStorage(path.join(temporary.directory, 'fresh-profile.json')); await fresh.initialize();
+    browser.setBridge((id, board, media) => fresh.save(id, board, media), {
+      open: () => fresh.open(exported.directory),
+      readMedia: (id: string, mediaId: string) => fresh.readMedia(id, mediaId),
+    });
+    const opened = await openLocalBoard(); assert.ok(opened);
+    assert.deepEqual(cardMediaIds(opened.nodes[0].data), copyIds);
+    assert.deepEqual(new Uint8Array(await (await getMedia(copyIds[0]))!.blob.arrayBuffer()), firstBytes);
+    assert.deepEqual(new Uint8Array(await (await getMedia(copyIds[1]))!.blob.arrayBuffer()), secondBytes);
+    assert.equal(await getMedia(first.id), undefined, 'the restore must read the folder without relying on the source profile');
+    opened.title = '重开后仍可保存';
+    await saveWorkspace({ schema: 1, activeBoardId: opened.id, boards: [opened] });
+    assert.equal((await manifest(exported.directory)).board.title, opened.title);
+    assert.equal((await manifest(exported.directory)).media.length, 2);
+  } finally { browser.restore(); await temporary.clean(); }
+});
+
+test('a missing picture-list or body-only media record blocks save and export without replacing the last complete folder', async () => {
+  const temporary = await fixture(), browser = mockBrowserStorage();
+  try {
+    const { location, board } = await create(temporary), original = await fs.readFile(manifestFile(location.directory), 'utf8');
+    const note = createNode('note'); note.data.pictures = ['field-picture:missing-list:1']; note.data.body = '![正文](field-picture:missing-body:2)'; board.nodes = [note];
+    let calls = 0;
+    browser.setBridge(async (id, board, media) => { calls++; return temporary.storage.save(id, board, media); }, {
+      exportDirectory: () => { calls++; throw new Error('missing media must be rejected before the directory call'); },
+    });
+    await assert.rejects(saveWorkspace({ schema: 1, activeBoardId: board.id, boards: [board] }), /素材缺失/);
+    await assert.rejects(exportLocalBoardDirectory(board), /素材缺失/);
+    delete note.data.pictures;
+    await assert.rejects(exportLocalBoardDirectory(board), /素材缺失/, 'body-only pictures must also be required');
+    assert.equal(calls, 0); assert.equal(await fs.readFile(manifestFile(location.directory), 'utf8'), original);
+  } finally { browser.restore(); await temporary.clean(); }
+});
+
+test('picture normalization preserves text and pictures edited while a directory save was pending', () => {
+  const source = createBoard('blank'); source.storage = { id: 'folder-id', directory: 'D:\\chosen-folder' };
+  const note = createNode('note'); note.data.pictures = ['media://library/media/a.png']; note.data.body = '![图片](media://library/media/a.png)'; source.nodes = [note];
+  const saved = structuredClone(source); saved.nodes[0].data.pictures = ['field-media://folder-id/picture']; saved.nodes[0].data.body = '![图片](field-media://folder-id/picture)';
+  const workspace: Workspace = { schema: 1, activeBoardId: source.id, boards: [source] };
+  const merged = mergeFolderMedia(workspace, source, saved);
+  assert.deepEqual(merged.boards[0].nodes[0].data.pictures, saved.nodes[0].data.pictures); assert.equal(merged.boards[0].nodes[0].data.body, saved.nodes[0].data.body);
+  const edited = structuredClone(workspace); edited.boards[0].nodes[0].data.body = '保存期间写的新正文'; edited.boards[0].nodes[0].data.pictures = ['media://library/media/new.png'];
+  assert.equal(mergeFolderMedia(edited, source, saved), edited);
 });

@@ -79,8 +79,9 @@ test('来历 lists the quotes of this film in film order and finds the draft par
 
 test('helpers for spacing and the collected date', () => {
   assert.equal(tidyCjkSpacing('第一句。 第二句\n第三句 English words'), '第一句。第二句第三句 English words');
-  assert.equal(collectedLabel('2026-10-03T08:00:00+08:00', new Date('2026-10-06T00:00:00+08:00')), '10 月 3 日采集');
-  assert.equal(collectedLabel('2025-12-30T08:00:00+08:00', new Date('2026-10-06T00:00:00+08:00')), '2025 年 12 月 30 日采集');
+  const now = new Date(2026, 9, 6, 8);
+  assert.equal(collectedLabel(new Date(2026, 9, 3, 8).toISOString(), now), '10 月 3 日采集');
+  assert.equal(collectedLabel(new Date(2025, 11, 30, 8).toISOString(), now), '2025 年 12 月 30 日采集');
   assert.equal(collectedLabel('not a date'), undefined);
   assert.equal(clipText('短句。'), '短句。');
   assert.equal(clipText('一二三四五，六七八九十。', 5), '一二三四五…', 'a long excerpt is cut to its opening, without a trailing comma');

@@ -294,9 +294,11 @@ export function mergeFolderMedia(workspace: Workspace, source: Board, saved: Boa
       if (!before || !after || node.data.url !== before.data.url || node.data.mediaId !== before.data.mediaId || node.data.nativeAssetId !== before.data.nativeAssetId || node.data.nativeProjectId !== before.data.nativeProjectId) return node;
       const urlChanged = after.data.url !== before.data.url;
       const removePoster = before.data.poster?.startsWith('media:') && !after.data.poster && node.data.poster === before.data.poster;
-      if (!urlChanged && !removePoster) return node;
+      const picturesChanged = JSON.stringify(after.data.pictures) !== JSON.stringify(before.data.pictures) && JSON.stringify(node.data.pictures) === JSON.stringify(before.data.pictures);
+      const bodyChanged = after.data.body !== before.data.body && node.data.body === before.data.body;
+      if (!urlChanged && !removePoster && !picturesChanged && !bodyChanged) return node;
       changed = true;
-      const data = { ...node.data, ...(urlChanged ? { url: after.data.url } : {}) };
+      const data = { ...node.data, ...(urlChanged ? { url: after.data.url } : {}), ...(picturesChanged ? { pictures: after.data.pictures } : {}), ...(bodyChanged ? { body: after.data.body } : {}) };
       if (urlChanged && node.data.sourceUrl === undefined) {
         const sourceUrl = getSourceUrl(node.data);
         if (sourceUrl) data.sourceUrl = sourceUrl;
@@ -323,7 +325,7 @@ export async function saveWorkspace(workspace: Workspace, options: { folders?: b
     try {
       if (typeof window === 'undefined' || !window.fieldBoardStorage) throw new Error('请使用来处桌面版完成目录保存。');
       const media = [];
-      for (const mediaId of new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []))) {
+      for (const mediaId of new Set(board.nodes.flatMap(node => cardMediaIds(node.data)))) {
         const record = await getMedia(mediaId); if (!record) fail('画布素材缺失，自定义目录尚未更新。');
         media.push({ id: record.id, name: record.name, mime: record.mime, createdAt: record.createdAt, data: new Uint8Array(await record.blob.arrayBuffer()) });
       }
@@ -354,7 +356,7 @@ export async function openLocalBoard(workspace?: Workspace, options: { onRecover
     result = await window.fieldBoardStorage.recoverPrevious(result.recoveryId);
     if (!result) return null;
   }
-  const board = validateBoard(result.board); const referenced = new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []));
+  const board = validateBoard(result.board); const referenced = new Set(board.nodes.flatMap(node => cardMediaIds(node.data)));
   const records: MediaRecord[] = [];
   for (const item of result.media) if (referenced.has(item.id)) {
     const bytes = await window.fieldBoardStorage.readMedia(board.storage!.id, item.id);
@@ -371,7 +373,7 @@ export async function exportLocalBoardDirectory(value: Board): Promise<{ status:
   if (!window.fieldBoardStorage) throw new Error('完整目录副本需要来处桌面版。');
   const board = validateBoard(value);
   const media = [];
-  for (const mediaId of new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []))) {
+  for (const mediaId of new Set(board.nodes.flatMap(node => cardMediaIds(node.data)))) {
     const record = await getMedia(mediaId);
     if (!record || !(record.blob instanceof Blob) || !record.blob.size) throw new Error('引用的本机素材缺失，完整副本尚未建立。请从原备份恢复后重试。');
     media.push({ id: record.id, name: record.name, mime: record.mime, createdAt: record.createdAt, data: new Uint8Array(await record.blob.arrayBuffer()) });
@@ -449,7 +451,7 @@ function referencedMediaIds(data: CardData): string[] {
   for (const match of data.body.matchAll(/field-picture:([^\s:)]+):([1-9]\d*)/g)) ids.push(match[1]);
   return ids;
 }
-function rewritePictureRefs(value: string, mediaIds: Map<string, string>): string {
+export function rewritePictureRefs(value: string, mediaIds: ReadonlyMap<string, string>): string {
   return value.replace(/field-picture:([^\s:)]+):([1-9]\d*)/g, (all, id: string, ordinal: string) => mediaIds.has(id) ? `field-picture:${mediaIds.get(id)}:${ordinal}` : all);
 }
 export async function exportBoard(board: Board): Promise<Blob> {
@@ -460,7 +462,7 @@ export async function exportBoard(board: Board): Promise<Blob> {
   const media: PackedMedia[] = [];
   for (const node of clean.nodes) {
     const data = node.data;
-    if (data.pictures?.some(item => /^(media|field-media):/.test(item)) || ((/^(media|field-media):/.test(data.url??'') || data.poster?.startsWith('media:')) && !data.mediaId)) fail(`“${data.title}”引用的是本机上的原文件，便携画布文件无法携带。请使用“另存完整画布目录”建立含素材的独立副本。`);
+    if (data.pictures?.some(item => /^(media|field-media):/.test(item)) || /!\[[^\]\n]*\]\((?:media|field-media):\/\/[^)\s]+\)/.test(data.body) || ((/^(media|field-media):/.test(data.url??'') || data.poster?.startsWith('media:')) && !data.mediaId)) fail(`“${data.title}”引用的是本机上的原文件，便携画布文件无法携带。请使用“另存完整画布目录”建立含素材的独立副本。`);
     if (/^(media|field-media):/.test(data.url??'')) delete data.url;
     if (data.poster?.startsWith('media:')) delete data.poster;
     for (const key of Object.keys(data)) if (key.startsWith('native')) delete data[key];

@@ -4,11 +4,12 @@ const UUID = /^\/agent\/boards\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 const BODY_LIMIT = 20 * 1024 * 1024;
 
 export interface AgentBoardReply { status: number; body: string }
+export type AskAgentBoard = (boardId: string, method: 'GET' | 'PUT', body: string) => Promise<AgentBoardReply>;
 
 /** Loopback bridge. The open canvas answers; this server does not keep a copy. */
-export function startAgentBoardServer(ask: (boardId: string, method: 'GET' | 'PUT', body: string) => Promise<AgentBoardReply>): Promise<{ port: number; close: () => Promise<void> }> {
+export function startAgentBoardServer(ask: AskAgentBoard): Promise<{ port: number; close: () => Promise<void> }> {
   const server = http.createServer((request, response) => {
-    void handle(request, response, ask);
+    void handleAgentBoardRequest(request, response, ask);
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -34,7 +35,7 @@ export async function registerAgentPort(pageUrl: string, token: string, port: nu
   if (!response.ok) throw new Error('本地地址没有接上。');
 }
 
-async function handle(request: http.IncomingMessage, response: http.ServerResponse, ask: (boardId: string, method: 'GET' | 'PUT', body: string) => Promise<AgentBoardReply>): Promise<void> {
+export async function handleAgentBoardRequest(request: http.IncomingMessage, response: http.ServerResponse, ask: AskAgentBoard): Promise<void> {
   if (!isLoopback(request.socket.remoteAddress)) { send(response, 403, '{"error":"只接受本机访问。"}'); return; }
   const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
   const match = UUID.exec(pathname);

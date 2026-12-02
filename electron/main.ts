@@ -10,7 +10,8 @@ import { exportDocument, exportProject, restoreProject } from './export';
 import { detectTools, importMedia, transcribeMedia, captureFrame, resolveLink } from './media';
 import { missingToolsMessage, TRANSCRIPTION_GATES } from '../studio/native/transcription-readiness';
 import { followAppearance, savedAppearance, windowGround } from '../studio/native/window-appearance';
-import { registerAgentPort, startAgentBoardServer } from '../studio/native/agent-board-server';
+import { registerAgentPort, startAgentBoardServer, type AskAgentBoard } from '../studio/native/agent-board-server';
+import { startDesktopServer } from '../studio/native/desktop-server';
 import * as canvasDesktop from '../studio/native/canvas-desktop';
 import type { Asset, CanvasItem, Content, Job, ProjectState, Source } from '../shared/types';
 
@@ -200,7 +201,7 @@ async function mediaResponse(request: Request): Promise<Response> {
     try {
       const configured = new URL(process.env.CANVAS_DEV_URL || '');
       if (configured.protocol === 'http:' && configured.hostname === '127.0.0.1' && configured.port && !configured.username && !configured.password) allowedOrigin = configured.origin;
-    } catch { /* The packaged file:// fallback has no cross-origin read grant. */ }
+    } catch { /* No configured loopback page means no cross-origin read grant. */ }
     const origin = request.headers.get('Origin');
     if (origin && origin !== allowedOrigin) return new Response('Forbidden origin', { status: 403 });
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return new Response('Method not allowed', { status: 405 });
@@ -302,34 +303,60 @@ function listenForAgentReplies() {
     done(status, body);
   });
 }
-async function openAgentLink() {
-  listenForAgentReplies();
-  const server = await startAgentBoardServer((boardId, method, body) => new Promise(resolve => {
+const askAgentBoard: AskAgentBoard = (boardId, method, body) => new Promise(resolve => {
     if (!window || window.isDestroyed()) { resolve({ status: 503, body: '{"error":"来处窗口还没准备好。"}' }); return; }
     const requestId = uuid();
     const timer = setTimeout(() => { agentReplies.delete(requestId); resolve({ status: 503, body: '{"error":"来处还没有打开这张画布。"}' }); }, 5000);
     agentReplies.set(requestId, (status, text) => { clearTimeout(timer); resolve({ status, body: text }); });
     window.webContents.send('field-agent-board:request', requestId, boardId, method, body);
-  }));
+});
+async function openAgentLink() {
+  const server = await startAgentBoardServer(askAgentBoard);
   closeAgentBoard = server.close;
   const token = process.env.CANVAS_LAUNCH_TOKEN;
   const page = process.env.CANVAS_DEV_URL;
   if (token && page) await registerAgentPort(page, token, server.port);
 }
-function shutDownDesktop() { return closeAgentBoard().catch(() => {}).finally(() => canvasDesktop.close().finally(() => app.quit())); }
+async function openDesktopPage() {
+  listenForAgentReplies();
+  const dev = app.isPackaged || folderDistribution ? undefined : process.env.CANVAS_DEV_URL;
+  if (dev) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(dev)) throw new Error('来处只接受启动器提供的本机页面地址。');
+    try { await openAgentLink(); } catch (error) { console.error(`本地地址没有接上：${errorText(error)}`); }
+    await window.loadURL(dev);
+    return;
+  }
+  const server = await startDesktopServer({ root: path.join(studioRoot, 'dist'), userData: app.getPath('userData'), ask: askAgentBoard });
+  closeAgentBoard = server.close;
+  // Native media grants access only to this exact loopback origin, as in source runs.
+  process.env.CANVAS_DEV_URL = server.url;
+  await window.loadURL(server.url);
+}
+let shutdownPromise: Promise<void> | undefined;
+function shutDownDesktop() { return shutdownPromise ??= closeAgentBoard().catch(() => {}).finally(() => canvasDesktop.close().finally(() => app.quit())); }
 
 const bundledRuntime = path.join(path.dirname(process.execPath), 'runtime');
-if (existsSync(path.join(bundledRuntime, 'installed.json'))) {
+// Only the existing Windows folder distribution discovers a sibling runtime/profile.
+// A normal NSIS install must not adopt a leftover portable profile beside its executable.
+const folderDistribution = !app.isPackaged && process.platform === 'win32' && path.resolve(studioRoot).toLowerCase() === path.join(path.dirname(process.execPath), 'app', 'studio').toLowerCase();
+if (folderDistribution && existsSync(path.join(bundledRuntime, 'installed.json'))) {
   if (!process.env.CANVAS_RUNTIME?.trim()) process.env.CANVAS_RUNTIME = bundledRuntime;
   if (!process.env.CANVAS_USER_DATA?.trim()) process.env.CANVAS_USER_DATA = path.join(path.dirname(process.execPath), 'profile');
 }
+// npm start passes CANVAS_USER_DATA (studio/.native-profile). Standard installers
+// use "whence"; an explicit override or the folder distribution keeps its own profile.
 if (process.env.CANVAS_USER_DATA) app.setPath('userData', path.resolve(process.env.CANVAS_USER_DATA));
+else if (app.isPackaged) app.setPath('userData', path.join(app.getPath('appData'), 'whence'));
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { window?.show(); window?.focus(); });
   app.whenReady().then(async () => {
     await fs.mkdir(app.getPath('userData'), { recursive: true });
     process.env.CANVAS_WORKER_DIR = path.join(studioRoot, 'native', 'workers');
+    // Python cannot read a script inside app.asar. electron-builder unpacks the worker beside it.
+    if (process.env.CANVAS_WORKER_DIR.includes(`${path.sep}app.asar${path.sep}`)) {
+      process.env.CANVAS_WORKER_DIR = process.env.CANVAS_WORKER_DIR.replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`);
+    }
     await canvasDesktop.open({ userData: app.getPath('userData'), legacyProject: () => store, window: () => window });
     protocol.handle('field-media', request => canvasDesktop.fieldMedia(request));
     protocol.handle('media', mediaResponse);
@@ -346,7 +373,6 @@ else {
     window.webContents.on('will-navigate', (event, url) => { if (url !== window.webContents.getURL()) event.preventDefault(); });
     try { const last = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'last-project.json'), 'utf8')); if (!process.env.CANVAS_TEST) store = ProjectStore.open(last.directory); } catch { /* Welcome screen remains available. */ }
     registerIpc();
-    try { await openAgentLink(); } catch (error) { console.error(`本地地址没有接上：${errorText(error)}`); }
     window.on('close', event => {
       if (closing) return; event.preventDefault();
       void (async () => {
@@ -359,9 +385,12 @@ else {
         } catch (error) { await dialog.showMessageBox(window, { title: '来处', type: 'error', message: '尚未保存成功，已保留窗口', detail: errorText(error) }); }
       })();
     });
-    const dev = process.env.CANVAS_DEV_URL;
-    if (dev && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(dev)) await window.loadURL(dev);
-    else await window.loadFile(path.join(studioRoot, 'dist', 'index.html'));
-  }).catch(error => { console.error(error); dialog.showErrorBox('画布启动失败', errorText(error)); void shutDownDesktop(); });
+    await openDesktopPage();
+  }).catch(error => {
+    console.error(error); closing = true;
+    dialog.showErrorBox('画布启动失败', errorText(error));
+    if (window && !window.isDestroyed()) window.destroy();
+    void shutDownDesktop();
+  });
   app.on('window-all-closed', () => { void shutDownDesktop(); });
 }

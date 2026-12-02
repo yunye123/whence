@@ -2,10 +2,15 @@
 
 本文件记录开源版的功能范围与限制。/ This file records the scope and limitations of the open-source edition.
 
-## 未发布 / Unreleased
+## 0.2.0（安装包测试版，未发布） / Installer test build, unreleased
 
 ### 中文
 
+- 新增：未签名的 Windows x64 NSIS 安装包和 macOS x64、arm64 dmg。没有 Windows 受信任代码签名、Apple Developer ID 或公证，也没有应用内自动更新。构建产物用于测试，真实安装验收尚未完成。`npm run dist` 不含 Python、FFmpeg、OCR 运行环境或语音模型；已有的 `npm run package:win` 目录包继续保留。
+- 资料目录：源码默认使用 `studio/.native-profile/`；NSIS / dmg 使用 Windows 的 `%APPDATA%\whence` 或 macOS 的 `~/Library/Application Support/whence`；Windows 目录包使用包内 `profile/`。它们不会自动合并，旧画布须先导出，再在新资料目录中验证导入与重启恢复。
+- 修复：Windows 目录包从根 `package.json` 读取版本；输出目录的 `profile/` 已有内容时停止打包，避免重新构建清空用户资料。
+- 修复：安装版和 Windows 目录包从固定的本机地址加载应用，让内置图片、视频、原生素材和智能体链接使用一致的来源。重启复用资料目录中的地址记录；记录丢失但已有数据库、端口占用或记录损坏时停止启动，保留原资料。
+- 修复：完整画布目录保存、导出与重开包含同一卡片的全部图片及正文图片引用；独立副本同步重建图片身份。缺失素材时明确报错，避免生成不完整备份。
 - 新增：同一篇图文的图片收在同一张卡片上，张数不设上限。网页和 X 按原来的顺序留下文字和图片。抖音、小红书的公开内容用页面自己给出的地址下载。
 - 修复：逐字稿若大段重复「请不吝点赞 订阅 转发 打赏支持明镜与点点栏目」，会去掉这段提示后再转一次。
 - 新增：桌面版导出可以复制一个本地链接。智能体打开链接就能看到怎么读取这张画布；使用者要求修改时，链接里也写着怎么把改动写回。读到的是来处里正在使用的画布，不会另存一份。来处要开着。图片和视频仍留在来处里。
@@ -20,6 +25,11 @@
 
 ### English
 
+- Add: unsigned Windows x64 NSIS and macOS x64 / arm64 dmg packages. They have no trusted Windows code signature, Apple Developer ID, notarization, or in-app auto-update. Build artifacts are for testing; real installation acceptance is still pending. `npm run dist` does not include Python, FFmpeg, an OCR runtime, or speech models; the existing `npm run package:win` folder remains available.
+- Data locations: source launches default to `studio/.native-profile/`; NSIS / dmg use `%APPDATA%\whence` on Windows or `~/Library/Application Support/whence` on macOS; the Windows setup folder uses its own `profile/`. These locations are not merged automatically. Export old canvases, then verify importing and reopening them in the new profile.
+- Fix: the Windows setup folder reads its version from the root `package.json` and refuses to rebuild over a populated `profile/`, protecting user data from output cleanup.
+- Fix: installations and Windows setup folders load the app from a stable local address, giving bundled images, video, native media, and agent links a consistent origin. Restarts reuse the profile's address record. Startup stops and retains data if that record is missing beside an existing database, invalid, or its port is occupied.
+- Fix: saving, exporting, and reopening a complete canvas directory includes all card pictures and body image references. Independent copies remap picture identities consistently. Missing media causes an explicit error instead of an incomplete backup.
 - Add: pictures from one post stay on a single card, with no count limit. Web articles and X posts keep images in their original order. Public Douyin and Xiaohongshu media download from the addresses the page itself provides.
 - Fix: when a transcript repeats the fixed line "请不吝点赞 订阅 转发 打赏支持明镜与点点栏目", that pass is discarded and the clip is transcribed again without the prompt.
 - Add: desktop export can copy a local link. Opening it tells an agent how to read the canvas, and how to write changes back when the user asks for them. The link reads the canvas open in Whence and does not save a second copy. Whence needs to be open. Images and videos stay in Whence.
