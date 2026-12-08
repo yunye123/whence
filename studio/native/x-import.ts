@@ -1,5 +1,6 @@
 import { openXPublicResponse, type XPublicRequestOptions } from './x-public-request';
 export { isPublicXAddress } from './x-public-request';
+import { detectImageMagic } from './public-http';
 import { normalizeXLink, type XImportRequest, type XImportResult, type XLink, type XMedia, type XPost } from '../shared/x-import';
 
 const MAX_JSON = 3 * 1024 ** 2;
@@ -69,10 +70,23 @@ function articleText(article: JsonObject, media: XMedia[], warnings: string[]): 
     const block = object(value);
     if (typeof block.text !== 'string') { complete = false; warn(warnings, '文章中有一段内容缺少正文，已保留其他段落。'); continue; }
     let body = text(block.text), type = text(block.type);
-    const ranges = array(block.entityRanges).map(object).sort((a, b) => Number(b.offset) - Number(a.offset));
-    for (const range of ranges) {
+    const originalLength = body.length;
+    const ascRanges = array(block.entityRanges).map(object).sort((a, b) => Number(a.offset) - Number(b.offset) || Number(b.length) - Number(a.length));
+    const nonOverlapping: JsonObject[] = [];
+    let coveredEnd = 0;
+    for (const range of ascRanges) {
+      const offset = Number(range.offset), length = Number(range.length);
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > originalLength) {
+        complete = false; warn(warnings, '文章中有一项嵌入内容缺少来源，已保留原有占位文字。'); continue;
+      }
+      if (offset < coveredEnd) { complete = false; continue; }
+      coveredEnd = offset + length;
+      nonOverlapping.push(range);
+    }
+    for (let i = nonOverlapping.length - 1; i >= 0; i--) {
+      const range = nonOverlapping[i];
       const offset = Number(range.offset), length = Number(range.length), entity = entities.get(String(range.key));
-      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > body.length || !entity) {
+      if (!entity) {
         complete = false; warn(warnings, '文章中有一项嵌入内容缺少来源，已保留原有占位文字。'); continue;
       }
       const data = object(entity.data), entityType = text(entity.type);
@@ -105,7 +119,12 @@ function articleText(article: JsonObject, media: XMedia[], warnings: string[]): 
     else { ordered = 0; if (type === 'unordered-list-item') body = `${'  '.repeat(depth)}- ${body}`; }
     if (/^header-(one|two|three|four|five|six)$/.test(type)) body = `${'#'.repeat(['one', 'two', 'three', 'four', 'five', 'six'].indexOf(type.slice(7)) + 1)} ${body}`;
     if (type === 'blockquote') body = body.split('\n').map(line => `> ${line}`).join('\n');
-    if (type === 'code-block') { const fence = '`'.repeat(Math.max(3, ...[...body.matchAll(/`+/g)].map(match => match[0].length + 1))); body = `${fence}\n${body}\n${fence}`; }
+    if (type === 'code-block') {
+      let maxTicks = 3;
+      for (const match of body.matchAll(/`+/g)) if (match[0].length + 1 > maxTicks) maxTicks = match[0].length + 1;
+      const fence = '`'.repeat(maxTicks);
+      body = `${fence}\n${body}\n${fence}`;
+    }
     rendered.push({ text: body, type });
   }
   return { text: rendered.map((block, index) => block.text + (index < rendered.length - 1 ? /list-item/.test(block.type) && /list-item/.test(rendered[index + 1].type) ? '\n' : '\n\n' : '')).join('').trim(), complete };
@@ -183,11 +202,7 @@ export async function fetchXResource(value: string, purpose: 'metadata' | 'image
   } finally { response.dispose(); }
 }
 function isImageBytes(data: Uint8Array, mime: string): boolean {
-  const head = Buffer.from(data.subarray(0, 16));
-  if (mime === 'image/jpeg') return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
-  if (mime === 'image/png') return head.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-  if (mime === 'image/gif') return /^GIF8[79]a$/.test(head.subarray(0, 6).toString('ascii'));
-  return head.subarray(0, 4).toString('ascii') === 'RIFF' && head.subarray(8, 12).toString('ascii') === 'WEBP';
+  return detectImageMagic(data)?.mime === mime;
 }
 
 export async function resolveXPost(input: string, options: { signal?: AbortSignal } = {}): Promise<XPost> {

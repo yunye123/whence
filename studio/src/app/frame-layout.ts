@@ -32,15 +32,20 @@ function union(boxes: CardBounds[]): CardBounds | null {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+const MIN_CARD_SIZE = 40;
+const MAX_CARD_SIZE = 10_000;
+const clampSize = (value: number, min: number) => Math.min(MAX_CARD_SIZE, Math.max(MIN_CARD_SIZE, min, Math.round(value)));
+
 /** Wrap the chosen ordinary cards in a new tray placed under every card. Returns the board and the tray id. */
 export function groupCards(board: Board, ids: readonly string[], measurements: CardMeasurements = {}, title = '新分组'): { board: Board; frameId?: string } {
-  const chosen = board.nodes.filter(node => ids.includes(node.id) && node.data.kind !== 'frame');
+  const idSet = new Set(ids);
+  const chosen = board.nodes.filter(node => idSet.has(node.id) && node.data.kind !== 'frame');
   const box = union(chosen.map(node => getCardBounds(node, measurements)));
   if (!box) return { board };
   const frame = createNode('frame', { x: Math.round(box.x - GROUP_WRAP), y: Math.round(box.y - GROUP_WRAP) });
   frame.data = { ...frame.data, title, body: '' };
   const limits = getCardSizeLimits(frame.data);
-  frame.style = { width: Math.max(limits.minWidth, Math.round(box.width + GROUP_WRAP * 2)), height: Math.max(limits.minHeight, Math.round(box.height + GROUP_WRAP * 2)) };
+  frame.style = { width: clampSize(box.width + GROUP_WRAP * 2, limits.minWidth), height: clampSize(box.height + GROUP_WRAP * 2, limits.minHeight) };
   // First in the list: frames render under cards (K7 zIndex -1) and an earlier node never covers a later one.
   return { board: { ...board, nodes: [frame, ...board.nodes] }, frameId: frame.id };
 }
@@ -162,7 +167,7 @@ function layoutGrid(items: Item[], innerWidth: number): { placed: Placed[]; heig
       const slot = card.span * width + (card.span - 1) * TRAY_GAP;
       placed.push({
         id: card.entry.node.id,
-        x: card.column * (width + TRAY_GAP) + Math.round((slot - card.width) / 2),
+        x: card.column * (width + TRAY_GAP) + Math.max(0, Math.round((slot - card.width) / 2)),
         y: top + Math.round((rowHeight - card.height) / 2),
         width: card.width, height: card.height,
       });
@@ -179,8 +184,9 @@ function layoutMasonry(items: Item[], innerWidth: number): { placed: Placed[]; h
   const placed: Placed[] = [];
   for (const entry of items) {
     const column = heights.indexOf(Math.min(...heights));
-    const height = Math.round(width / entry.ratio);
-    placed.push({ id: entry.node.id, x: column * (width + TRAY_GAP), y: heights[column], width, height });
+    const placedWidth = Math.max(entry.minWidth, width);
+    const height = Math.max(entry.minHeight, Math.round(placedWidth / entry.ratio));
+    placed.push({ id: entry.node.id, x: column * (width + TRAY_GAP), y: heights[column], width: placedWidth, height });
     heights[column] += height + TRAY_ROW_GAP;
   }
   return { placed, height: Math.max(0, Math.max(...heights) - TRAY_ROW_GAP) };
@@ -249,7 +255,8 @@ export function arrangeFrame(board: Board, frameId: string, mode: FrameArrangeme
   const innerWidth = Math.max(80, frameBox.width - TRAY_PADDING * 2);
   const boxes = members.map(node => ({ node, box: getCardBounds(node, measurements) })).sort((a, b) => a.box.y - b.box.y || a.box.x - b.box.x);
   const items = (mode === 'masonry' ? boxes : readingRows(boxes)).map(({ node, box }) => item(node, ratioOf(node, box)));
-  const layout = mode === 'grid' ? layoutGrid(items, innerWidth) : mode === 'masonry' ? layoutMasonry(items, innerWidth) : layoutRows(items, innerWidth);
+  const effectiveInnerWidth = Math.min(MAX_CARD_SIZE - TRAY_PADDING * 2, Math.max(innerWidth, ...items.map(entry => Math.ceil(smallestWidth(entry)))));
+  const layout = mode === 'grid' ? layoutGrid(items, effectiveInnerWidth) : mode === 'masonry' ? layoutMasonry(items, effectiveInnerWidth) : layoutRows(items, effectiveInnerWidth);
   const byId = new Map(layout.placed.map(entry => [entry.id, entry]));
   const originX = Math.round(frameBox.x + TRAY_PADDING), originY = Math.round(frameBox.y + TRAY_PADDING);
   let changed = false;
@@ -263,10 +270,14 @@ export function arrangeFrame(board: Board, frameId: string, mode: FrameArrangeme
     changed = true;
     return { ...node, position, style: { ...node.style, width, height } };
   });
-  // Lay out again with the clamped sizes counted, so the tray wraps a card that hit its minimum size.
-  const bottom = Math.max(...nodes.filter(node => byId.has(node.id)).map(node => node.position.y + (node.style?.height ?? 0)));
-  const frameHeight = Math.max(getCardSizeLimits(frame.data).minHeight, Math.round(bottom + TRAY_PADDING - frameBox.y));
-  const resizedFrame = frame.style?.height === frameHeight && frame.style?.width === Math.round(frameBox.width) ? frame : { ...frame, style: { ...frame.style, width: Math.round(frameBox.width), height: frameHeight } };
+  // Lay out again with the clamped sizes counted, so the tray wraps any card that hit its minimum size.
+  const placedNodes = nodes.filter(node => byId.has(node.id));
+  const right = Math.max(...placedNodes.map(node => node.position.x + (node.style?.width ?? 0)));
+  const bottom = Math.max(...placedNodes.map(node => node.position.y + (node.style?.height ?? 0)));
+  const frameLimits = getCardSizeLimits(frame.data);
+  const frameWidth = clampSize(Math.max(frameBox.width, right + TRAY_PADDING - frameBox.x), frameLimits.minWidth);
+  const frameHeight = clampSize(bottom + TRAY_PADDING - frameBox.y, frameLimits.minHeight);
+  const resizedFrame = frame.style?.height === frameHeight && frame.style?.width === frameWidth ? frame : { ...frame, style: { ...frame.style, width: frameWidth, height: frameHeight } };
   if (!changed && resizedFrame === frame) return board;
   const arranged = nodes.map(node => node.id === frame.id ? resizedFrame : node);
   const fixed = new Set(members.map(node => node.id));
@@ -320,8 +331,9 @@ export function moveIntoFrame(board: Board, cardId: string, frameId: string, mea
   const members = memberNodes.map(node => getCardBounds(node, measurements));
   const inner = frameBox.width - TRAY_PADDING * 2;
   // Fit the card into the tray's row height when it is larger than the tray can hold side by side.
+  const cardLimits = getCardSizeLimits(card.data);
   const scale = Math.min(1, inner / cardBox.width, (members.length ? Math.max(...members.map(box => box.height)) : ROW_TARGET) / cardBox.height);
-  const width = Math.round(cardBox.width * scale), height = Math.round(cardBox.height * scale);
+  const width = clampSize(cardBox.width * scale, cardLimits.minWidth), height = clampSize(cardBox.height * scale, cardLimits.minHeight);
   const bottom = members.length ? Math.max(...members.map(box => box.y + box.height)) : frameBox.y + TRAY_PADDING - TRAY_ROW_GAP;
   // The last row: cards whose top is level with the card that reaches lowest.
   const lowest = members.find(box => box.y + box.height === bottom);
@@ -330,9 +342,11 @@ export function moveIntoFrame(board: Board, cardId: string, frameId: string, mea
   const rowTop = lowest ? lowest.y : frameBox.y + TRAY_PADDING;
   const fitsInRow = lastRow.length && rowRight + TRAY_GAP + width <= frameBox.x + frameBox.width - TRAY_PADDING;
   const position = fitsInRow ? { x: Math.round(rowRight + TRAY_GAP), y: Math.round(rowTop) } : { x: Math.round(frameBox.x + TRAY_PADDING), y: Math.round(bottom + TRAY_ROW_GAP) };
-  const frameHeight = Math.max(Math.round(frameBox.height), Math.round(position.y + height + TRAY_PADDING - frameBox.y));
+  const frameLimits = getCardSizeLimits(frame.data);
+  const frameWidth = clampSize(Math.max(frameBox.width, position.x + width + TRAY_PADDING - frameBox.x), frameLimits.minWidth);
+  const frameHeight = clampSize(Math.max(frameBox.height, position.y + height + TRAY_PADDING - frameBox.y), frameLimits.minHeight);
   const nodes = board.nodes.map(node => node.id === card.id ? { ...node, position, style: { ...node.style, width, height } }
-    : node.id === frame.id ? { ...node, style: { ...node.style, width: Math.round(frameBox.width), height: frameHeight } } : node);
+    : node.id === frame.id ? { ...node, style: { ...node.style, width: frameWidth, height: frameHeight } } : node);
   const fixed = new Set([card.id, ...board.nodes.filter(node => frameContainsCard(frame, node, measurements)).map(node => node.id)]);
   return { ...board, nodes: pushBelow(board, nodes, frame, frameBox, frameHeight, measurements, fixed) };
 }
@@ -367,21 +381,31 @@ function reflowRows(board: Board, frame: BoardNode, frameBox: CardBounds, cards:
   const rowStarts: number[] = [];
   current.forEach((box, index) => { if (!index || Math.abs(box.y - current[index - 1].y) >= 2) rowStarts.push(index); });
 
+  const keptIndex = new Map<Item, number>(kept.map((entry, idx) => [entry, idx]));
   type Layout = { order: Item[]; boxes: { x: number; y: number; width: number; height: number }[]; height: number };
   const pick: { layout?: Layout; score: number } = { score: Infinity };
   const consider = (layout: Layout, share: number, movedOff: boolean) => {
-    const tops = [...new Set(layout.boxes.map(box => box.y))].sort((x, y) => x - y);
-    const heights = tops.map(top => layout.boxes.find(box => box.y === top)!.height);
-    const lastTop = tops[tops.length - 1];
-    const lastRight = Math.max(...layout.boxes.filter(box => box.y === lastTop).map(box => box.x + box.width));
+    let minH = Infinity, maxH = 0, lastTop = -Infinity;
+    const boxes = layout.boxes;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b.y > lastTop) lastTop = b.y;
+      if (b.height < minH) minH = b.height;
+      if (b.height > maxH) maxH = b.height;
+    }
+    let lastRight = 0;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b.y === lastTop && b.x + b.width > lastRight) lastRight = b.x + b.width;
+    }
     let moved = 0;
-    layout.order.forEach((entry, index) => {
-      const at = kept.indexOf(entry);
-      if (at < 0) return;
-      const was = current[at], now = layout.boxes[index];
+    for (let index = 0; index < layout.order.length; index++) {
+      const at = keptIndex.get(layout.order[index]);
+      if (at === undefined) continue;
+      const was = current[at], now = boxes[index];
       if (Math.abs(was.x - now.x) > 1 || Math.abs(was.y - now.y) > 1 || Math.abs(was.width - now.width) > 1 || Math.abs(was.height - now.height) > 1) moved++;
-    });
-    const score = (1 - lastRight / innerWidth) + .5 * (Math.max(...heights) / Math.max(1, Math.min(...heights)) - 1) + .2 * Math.abs(1 - share)
+    }
+    const score = (1 - lastRight / innerWidth) + .5 * (maxH / Math.max(1, minH) - 1) + .2 * Math.abs(1 - share)
       + REFLOW_GROWTH_COST * Math.abs(layout.height / innerHeight - 1) + REFLOW_MOVED_COST * moved / Math.max(1, kept.length) + (movedOff ? JOIN_MOVED_COST : 0);
     if (score < pick.score - 1e-6) { pick.score = score; pick.layout = layout; }
   };
@@ -397,8 +421,17 @@ function reflowRows(board: Board, frame: BoardNode, frameBox: CardBounds, cards:
       consider({ order: [...kept.slice(0, from), ...tailItems], boxes: [...current.slice(0, from), ...rows.boxes.map(box => ({ ...box, y: box.y + top }))], height: top + rows.height }, share, false);
     }
   }
-  // 2. The whole tray again, the newcomer at the end first, then at every other place.
-  for (let at = kept.length; at >= 0; at--) {
+  // 2. Whole tray candidates: exhaustive for small trays (<=20); row boundaries + tail for large trays (O(K) instead of O(K^3)).
+  const positions: number[] = [];
+  if (kept.length <= 20) {
+    for (let at = kept.length; at >= 0; at--) positions.push(at);
+  } else {
+    const set = new Set<number>([kept.length, 0]);
+    for (const rs of rowStarts) set.add(rs);
+    for (let at = Math.max(0, kept.length - 8); at <= kept.length; at++) set.add(at);
+    positions.push(...[...set].sort((a, b) => b - a));
+  }
+  for (const at of positions) {
     const sequence = [...kept.slice(0, at), newcomer, ...kept.slice(at)];
     for (const share of shares) {
       const rows = trayRows(sequence, innerWidth, Math.round(target * share));
@@ -414,8 +447,12 @@ function reflowRows(board: Board, frame: BoardNode, frameBox: CardBounds, cards:
     const limits = getCardSizeLimits(node.data);
     return { ...node, position: { x: originX + spot.x, y: originY + spot.y }, style: { ...node.style, width: Math.max(limits.minWidth, spot.width), height: Math.max(limits.minHeight, spot.height) } };
   });
-  const bottom = Math.max(...nodes.filter(node => spots.has(node.id)).map(node => node.position.y + (node.style?.height ?? 0)));
-  const frameHeight = Math.max(getCardSizeLimits(frame.data).minHeight, Math.round(bottom + TRAY_PADDING - frameBox.y));
-  const arranged = nodes.map(node => node.id === frame.id ? { ...node, style: { ...node.style, width: Math.round(frameBox.width), height: frameHeight } } : node);
+  const placedNodes = nodes.filter(node => spots.has(node.id));
+  const right = Math.max(...placedNodes.map(node => node.position.x + (node.style?.width ?? 0)));
+  const bottom = Math.max(...placedNodes.map(node => node.position.y + (node.style?.height ?? 0)));
+  const frameLimits = getCardSizeLimits(frame.data);
+  const frameWidth = clampSize(Math.max(frameBox.width, right + TRAY_PADDING - frameBox.x), frameLimits.minWidth);
+  const frameHeight = clampSize(bottom + TRAY_PADDING - frameBox.y, frameLimits.minHeight);
+  const arranged = nodes.map(node => node.id === frame.id ? { ...node, style: { ...node.style, width: frameWidth, height: frameHeight } } : node);
   return { ...board, nodes: pushBelow(board, arranged, frame, frameBox, frameHeight, measurements, new Set(cards.map(node => node.id))) };
 }

@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { request as httpsRequest, type RequestOptions } from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
+import { isPublicIp } from './public-http';
 
 export type XResourcePurpose = 'metadata' | 'image' | 'video';
 export interface XPublicRequestOptions {
@@ -23,13 +24,7 @@ export interface XPublicResponse {
 const abortError = () => Object.assign(new Error('X 导入已取消。'), { name: 'AbortError' });
 
 export function isPublicXAddress(address: string): boolean {
-  const ip = address.toLowerCase().replace(/^\[|\]$/g, '');
-  if (isIP(ip) === 4) {
-    const [a, b, c] = ip.split('.').map(Number);
-    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113));
-  }
-  if (isIP(ip) === 6) return /^[23][0-9a-f]{0,3}:/.test(ip) && !/^2001:(?:db8|0|10|20):/.test(ip) && !ip.startsWith('2002:');
-  return false;
+  return isPublicIp(address);
 }
 export function validateXResourceUrl(value: string, purpose: XResourcePurpose): URL {
   let url: URL; try { url = new URL(value); } catch { throw new Error('X 内容服务返回了无效地址。'); }

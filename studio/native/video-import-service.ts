@@ -252,7 +252,7 @@ export class VideoImportService {
     return missingToolsMessage(cache.tools.checks, names);
   }
   private progress(task: TaskRecord, status: VideoImportStage, progress: number, message: string) {
-    if (this.closing || this.controllers.get(task.id)?.signal.aborted) return;
+    if (this.closing || this.controllers.get(task.id)?.signal.aborted || !Number.isFinite(progress)) return;
     const rounded = Math.max(0, Math.min(99, Math.round(progress)));
     if (task.status === status && task.progress === rounded && task.message === message) return;
     this.update(task, { status, progress: rounded, message }, false);

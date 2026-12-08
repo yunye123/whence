@@ -46,9 +46,12 @@ export function useWorkspaceStore({busyRef,pendingTranscriptEdits,initialRevealB
    */
   const saveViewport=useCallback((boardId:string,viewport:Viewport)=>{
     if(readOnlyRef.current||![viewport.x,viewport.y,viewport.zoom].every(Number.isFinite))return;
+    const x=Math.max(-10_000_000,Math.min(10_000_000,viewport.x));
+    const y=Math.max(-10_000_000,Math.min(10_000_000,viewport.y));
+    const zoom=Math.max(0.02,Math.min(10,viewport.zoom));
     const current=workspaceRef.current;const target=current?.boards.find(item=>item.id===boardId);if(!current||!target)return;
-    const saved=target.viewport;if(saved.x===viewport.x&&saved.y===viewport.y&&saved.zoom===viewport.zoom)return;
-    const next={...current,boards:current.boards.map(item=>item.id===boardId?{...item,viewport:{x:viewport.x,y:viewport.y,zoom:viewport.zoom}}:item)};
+    const saved=target.viewport;if(saved.x===x&&saved.y===y&&saved.zoom===zoom)return;
+    const next={...current,boards:current.boards.map(item=>item.id===boardId?{...item,viewport:{x,y,zoom}}:item)};
     workspaceRef.current=next;setWorkspace(next);saveVersion.current++;
   },[]);
   useEffect(()=>{
@@ -56,9 +59,8 @@ export function useWorkspaceStore({busyRef,pendingTranscriptEdits,initialRevealB
     void loadWorkspace().then(value=>{
       if(!active)return;
       // First launch opens the video example (0/6/13 s subtitles, K1) behind the welcome (§6.24, EXAMPLE_CONTENT §8.4).
-      const demo=createExampleBoard('video');
-      const initial=value??{schema:1 as const,activeBoardId:demo.id,boards:[demo]};
-      if(!value)initialRevealBoard.current=demo.id;
+      let initial:Workspace;
+      if(value){initial=value;}else{const demo=createExampleBoard('video');initial={schema:1 as const,activeBoardId:demo.id,boards:[demo]};initialRevealBoard.current=demo.id;}
       let ready=initial;
       let folded=false;
       const boards=initial.boards.map(board=>{try{const next=foldNotePictures(board);if(next){folded=true;return next;}}catch{/* Keep a board that cannot take the pictures yet. */}return board;});

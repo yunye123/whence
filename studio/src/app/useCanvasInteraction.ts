@@ -36,6 +36,26 @@ export function useSnapGuides({board,effectiveTool,view}:{board:Board|null;effec
 }
 
 /**
+ * Pure single-source selection reducer (dd50f83): applies `select` changes idempotently
+ * and preserves the previous array reference at a fixed point so React Flow cannot loop.
+ */
+export function applySelectionChanges(
+  current: string[],
+  changes: readonly { type: string; id?: string; selected?: boolean }[],
+): string[] {
+  let hasSelect = false;
+  for (const c of changes) if (c.type === 'select') { hasSelect = true; break; }
+  if (!hasSelect) return current;
+  const ids = new Set(current);
+  for (const c of changes) {
+    if (c.type !== 'select' || typeof c.id !== 'string') continue;
+    if (c.selected) ids.add(c.id); else ids.delete(c.id);
+  }
+  if (ids.size === current.length && current.every(id => ids.has(id))) return current;
+  return [...ids];
+}
+
+/**
  * The canvas's own events (CORE-32: moved out of App.tsx unchanged): selection, measurements, drags and resizes as one
  * undo step each (frames carry their cards, K9-6), lines, the canvas Tab order and arrow keys (CORE-16/18), and drops.
  */
@@ -70,8 +90,7 @@ export function useCanvasHandlers({boardRef,workspaceRef,readOnlyRef,modal,conte
   const frameContents=useRef<{frameId:string;origin:{x:number;y:number};nodes:BoardNode[]}[]>([]);
   const keyboardMoveSnapshot=useRef<Board|null>(null);
   const onNodesChange=useCallback((changes:NodeChange<Node<CardData>>[])=>{
-    const selection=changes.filter(change=>change.type==='select');
-    if(selection.length)setSelectedIds(current=>{const ids=new Set(current);for(const change of selection)if(change.type==='select'){if(change.selected)ids.add(change.id);else ids.delete(change.id);}const next=[...ids];return next.length===current.length&&next.every((id,index)=>id===current[index])?current:next;});
+    if(changes.some(change=>change.type==='select'))setSelectedIds(current=>applySelectionChanges(current,changes));
     const dimensions=changes.filter(c=>c.type==='dimensions'&&c.dimensions);
     if(dimensions.length)setMeasurements(previous=>{let next=previous;for(const c of dimensions){if(c.type!=='dimensions'||!c.dimensions)continue;const old=previous[c.id];if(!old||old.width!==c.dimensions.width||old.height!==c.dimensions.height){if(next===previous)next={...previous};next[c.id]=c.dimensions;}}return next;});
     const substantive=changes.filter(isSubstantiveNodeChange);
@@ -93,7 +112,7 @@ export function useCanvasHandlers({boardRef,workspaceRef,readOnlyRef,modal,conte
     if(substantive.some(c=>c.type==='dimensions'&&c.setAttributes))flushSync(commit);else commit();
     if(substantive.some(c=>c.type==='dimensions'&&c.resizing===false)&&resizeSnapshot.current){pushHistory(resizeSnapshot.current);resizeSnapshot.current=null;}
   },[changeBoard,pushHistory,flow,measurements,smartSnap]);
-  const onEdgesChange=useCallback((changes:EdgeChange[])=>{const selection=changes.filter(change=>change.type==='select');if(selection.length)setSelectedEdgeIds(current=>{const ids=new Set(current);for(const change of selection)if(change.type==='select'){if(change.selected)ids.add(change.id);else ids.delete(change.id);}return [...ids];});const edits=storedEdgeChanges(changes.filter(c=>c.type!=='select'));if(edits.length)changeBoard(b=>({...b,edges:applyEdgeChanges(edits,b.edges)}));},[changeBoard]);
+  const onEdgesChange=useCallback((changes:EdgeChange[])=>{if(changes.some(change=>change.type==='select'))setSelectedEdgeIds(current=>applySelectionChanges(current,changes));const edits=storedEdgeChanges(changes.filter(c=>c.type!=='select'));if(edits.length)changeBoard(b=>({...b,edges:applyEdgeChanges(edits,b.edges)}));},[changeBoard]);
   const onSelectionChange=useCallback(({nodes}:OnSelectionChangeParams)=>{
     // 连线的选中只由 onEdgesChange 维护。这里不能再写 selectedEdgeIds：React Flow 报告的连线选中滞后一拍，
     // 框选扫到连线时会和 flowEdges 的 selected 互相改写，形成“Maximum update depth exceeded”死循环。

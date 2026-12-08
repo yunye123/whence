@@ -201,7 +201,9 @@ export function cardDataAfterEdit(previous: CardData, patch: Partial<CardData>):
     && patch.sourceDescription !== undefined
     && patch.sourceDescription !== previous.sourceDescription;
   // A video's 观看笔记 is `body`. Editing it must not wipe the description's Chinese.
-  if ((bodyChanged && previous.kind !== 'quote' && previous.kind !== 'video') || quoteSourceChanged || descriptionChanged) delete data.translation;
+  // A quote without `citation.text` translates `body`, so editing `body` must clear its translation.
+  const quoteBodyIsSource = previous.kind === 'quote' && !previous.citation?.text?.trim();
+  if ((bodyChanged && (previous.kind !== 'quote' || quoteBodyIsSource) && previous.kind !== 'video') || quoteSourceChanged || descriptionChanged) delete data.translation;
   return data;
 }
 
@@ -287,14 +289,20 @@ function freshSegmentText(data: CardData | undefined, id: string): string | unde
 export function applyFreshTranslation(data: CardData, updates: readonly TranslationUpdate[]): Partial<CardData> | null {
   let patch: Partial<CardData> | null = null;
   const put = (next: Partial<CardData>) => { patch = { ...(patch ?? {}), ...next }; };
+  const consumed = new Set<TranslationUpdate>();
   const body = updates.find(item => item.id === 'body');
-  if (body && data.kind === 'link' && body.source === data.body.trim() && body.text !== data.translation) put({ translation: body.text });
+  if (body && data.kind === 'link' && body.source === data.body.trim()) {
+    consumed.add(body);
+    if (body.text !== data.translation) put({ translation: body.text });
+  }
   const description = updates.find(item => item.id === 'description');
-  if (description && data.kind === 'video' && description.source === (data.sourceDescription ?? '').trim() && description.text !== data.translation) {
-    put({ translation: description.text });
+  if (description && data.kind === 'video' && description.source === (data.sourceDescription ?? '').trim()) {
+    consumed.add(description);
+    if (description.text !== data.translation) put({ translation: description.text });
   }
   const title = updates.find(item => item.id === 'title' && item.source === data.title.trim());
   if (title) {
+    consumed.add(title);
     const stillOriginal = data.kind === 'video'
       ? !!data.sourceTitle && data.title === data.sourceTitle
       : data.kind === 'link' && (!data.sourceTitle || data.sourceTitle === data.title);
@@ -304,7 +312,7 @@ export function applyFreshTranslation(data: CardData, updates: readonly Translat
       if (chinese !== data.title || data.sourceTitle !== english) put({ title: chinese, sourceTitle: english });
     }
   }
-  const lines = updates.filter(item => item.id !== 'body' && item.id !== 'description' && item.id !== 'title');
+  const lines = updates.filter(item => !consumed.has(item));
   if (lines.length) {
     const transcript = applySurfaceTranslation(data, 'transcript', lines)?.transcript;
     if (transcript) put({ transcript });

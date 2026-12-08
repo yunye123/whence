@@ -188,6 +188,14 @@ function keepWordsWhole(groups: Group[]): void {
   }
 }
 
+const MAX_TRANSCRIPT_SECONDS = 604_800;
+function safeLineTiming(startMs: number, endMs: number): { start: number; end: number } {
+  const start = Math.max(0, Math.min(MAX_TRANSCRIPT_SECONDS - 0.001, Number.isFinite(startMs) ? startMs / 1000 : 0));
+  const rawEnd = Number.isFinite(endMs) ? endMs / 1000 : start;
+  const end = Math.min(MAX_TRANSCRIPT_SECONDS, rawEnd > start ? rawEnd : start + 0.001);
+  return { start, end };
+}
+
 export function readingLines(segments: readonly WordSegment[], corrections: Readonly<Record<string, string>> = {}): ReadingLine[] {
   const lines: ReadingLine[] = [];
   let run: Word[] = [];
@@ -198,7 +206,10 @@ export function readingLines(segments: readonly WordSegment[], corrections: Read
       const segment = segments[first.segment];
       const text = joinWords(group.words);
       if (!text) continue;
-      lines.push({ id: first.index === 0 ? segment.id : `${segment.id}~w${first.index}`, start: first.startMs / 1000, end: last.endMs / 1000, text });
+      let maxEndMs = last.endMs;
+      for (const w of group.words) if (w.endMs > maxEndMs) maxEndMs = w.endMs;
+      const { start, end } = safeLineTiming(first.startMs, maxEndMs);
+      lines.push({ id: first.index === 0 ? segment.id : `${segment.id}~w${first.index}`, start, end, text });
     }
     run = [];
   };
@@ -208,7 +219,8 @@ export function readingLines(segments: readonly WordSegment[], corrections: Read
     const timed = words.length > 0 && words.every(word => typeof word.text === 'string' && Number.isFinite(word.startMs) && Number.isFinite(word.endMs) && word.endMs >= word.startMs);
     if (corrected !== undefined || !timed) {
       flush();
-      lines.push({ id: segment.id, start: segment.startMs / 1000, end: segment.endMs / 1000, text: corrected ?? segment.text });
+      const { start, end } = safeLineTiming(segment.startMs, segment.endMs);
+      lines.push({ id: segment.id, start, end, text: corrected ?? segment.text });
       return;
     }
     words.forEach((word, index) => run.push({ ...word, segment: segmentIndex, index }));

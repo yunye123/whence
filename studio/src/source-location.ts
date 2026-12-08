@@ -52,7 +52,7 @@ function chunkBlocks(text: string, from: number, to: number, openFence: string |
     rows.forEach((row, index) => {
       const line = text.slice(row.from, row.to);
       const marker = FENCE_LINE.exec(line);
-      if (!fence && index === 0 && marker) { fence = marker[1][0].repeat(3); return; }
+      if (!fence && index === 0 && marker) { fence = marker[1]; return; }
       if (fence && marker && marker[1].startsWith(fence) && !line.slice(marker[0].length).trim()) fence = null;
     });
     return { blocks: [{ to, heading: false }], fence };
@@ -146,17 +146,27 @@ function textBlocks(text: string): TextBlock[] {
  * （TXT 常见的单换行分段，见 proseLineRanges）逐行计段，否则整体算一段；N 从 1 起。
  * 落在标题、段间空行或行间换行时归入下一段；文本之外返回 undefined。
  */
+const paragraphEndsCache = new Map<string, number[]>();
+
 export function paragraphIndexAt(body: string | undefined, offset: number): number | undefined {
   if (!body || offset < 0) return undefined;
-  const text = body.replace(/\r\n?/g, '\n');
+  const text = body.includes('\r') ? body.replace(/\r\n?/g, '\n') : body;
   if (offset > text.length) return undefined;
-  let count = 0;
-  for (const block of textBlocks(text)) {
-    if (block.heading) continue;
-    count++;
-    if (offset < block.to) return count;
+  let ends = paragraphEndsCache.get(text);
+  if (!ends) {
+    ends = [];
+    for (const block of textBlocks(text)) if (!block.heading) ends.push(block.to);
+    if (paragraphEndsCache.size >= 256) paragraphEndsCache.delete(paragraphEndsCache.keys().next().value!);
+    paragraphEndsCache.set(text, ends);
   }
-  return count || undefined;
+  if (!ends.length) return undefined;
+  let low = 0, high = ends.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (offset < ends[mid]) high = mid;
+    else low = mid + 1;
+  }
+  return offset < ends[low] ? low + 1 : ends.length;
 }
 
 const DRAFT_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+/;
@@ -291,19 +301,26 @@ export function singleLineText(text: string): string {
   return text.replace(CJK_BREAK, '$1').replace(/\s+/g, ' ').trim();
 }
 
+const zhWordSegmenter = (() => {
+  const Segmenter = (Intl as unknown as { Segmenter?: SegmenterConstructor }).Segmenter;
+  return Segmenter ? new Segmenter('zh-CN', { granularity: 'word' }) : null;
+})();
+
 /** 摘录的显示标题：默认标题时取原句开头（≤18 字，按词边界截断）；用户改过的标题原样返回（C13）。 */
 export function quoteDisplayTitle(data: Pick<CardData, 'title' | 'body' | 'citation'>, limit = 18): string {
   const title = data.title?.trim() ?? '';
   if (title && !isStoredDefaultTitle(title, data.citation?.title)) return title;
   const text = singleLineText(data.citation?.text ?? data.body ?? '');
   if (!text) return title || '摘录';
-  if ([...text].length <= limit) return text;
+  if (text.length <= limit || [...text].length <= limit) return text;
   let result = '';
-  const Segmenter = (Intl as unknown as { Segmenter?: SegmenterConstructor }).Segmenter;
-  if (Segmenter) {
-    for (const { segment } of new Segmenter('zh-CN', { granularity: 'word' }).segment(text)) {
-      if ([...(result + segment)].length > limit) break;
+  let resultLen = 0;
+  if (zhWordSegmenter) {
+    for (const { segment } of zhWordSegmenter.segment(text)) {
+      const segLen = [...segment].length;
+      if (resultLen + segLen > limit) break;
       result += segment;
+      resultLen += segLen;
     }
   }
   if (!result) result = [...text].slice(0, limit).join('');

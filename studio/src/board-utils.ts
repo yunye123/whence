@@ -35,7 +35,9 @@ export function duplicateNode(node: BoardNode): BoardNode {
   const copy = structuredClone(node);
   copy.id = uid();
   copy.position = { x: node.position.x + 36, y: node.position.y + 36 };
-  copy.data.title = `${node.data.title} · 副本`;
+  const suffix = ' · 副本';
+  const baseTitle = node.data.title.length + suffix.length <= 500 ? node.data.title : node.data.title.slice(0, 500 - suffix.length);
+  copy.data.title = `${baseTitle}${suffix}`;
   copy.data.transcript?.forEach(line => { line.id = uid(); });
   copy.data.draftVersions?.forEach(version => { version.id = uid(); });
   delete copy.data.nativeImportJobId;
@@ -101,8 +103,9 @@ function withoutRepeatedTitle(body: string, title: string): string {
 }
 
 /** Plain Markdown with source links and source timecodes retained. */
-export function exportMarkdown(board: Board): string {
+export function exportMarkdown(board: Board, sourceNodes: readonly BoardNode[] = board.nodes): string {
   const out = [`# ${markdownEscape(board.title)}`, '', board.description, ''];
+  const sourceById = new Map(sourceNodes.map(item => [item.id, item] as const));
   const sorted = [...board.nodes].filter(node => node.data.kind !== 'frame').sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
   for (const node of sorted) {
     const data = node.data;
@@ -119,7 +122,7 @@ export function exportMarkdown(board: Board): string {
     const sourceUrl = data.sourceUrl !== undefined ? originalSource : data.url ? safeUrl(data.url) : null;
     if (sourceUrl) out.push(`来源：<${sourceUrl}>`, '');
     if (data.citation) {
-      const source = board.nodes.find(item => item.id === data.citation?.nodeId);
+      const source = sourceById.get(data.citation.nodeId);
       // CORE-14: a text excerpt keeps its “第 N 段” in the export, the same place its tag names.
       const anchor = data.citation.textAnchor;
       const paragraph = data.citation.start === undefined && anchor && source && source.data.kind !== 'video' ? paragraphIndexAt(source.data.body, anchor.from) : undefined;

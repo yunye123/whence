@@ -66,6 +66,8 @@ export function applyAgentEdit(current: Board, value: unknown): AgentEditDecisio
   const next = JSON.parse(JSON.stringify(incoming)) as Board;
   next.createdAt = current.createdAt;
   next.viewport = current.viewport;
+  if (current.groupId !== undefined) next.groupId = current.groupId;
+  else delete next.groupId;
   if (current.storage) next.storage = current.storage;
   else delete next.storage;
   return { kind: 'apply', board: next };

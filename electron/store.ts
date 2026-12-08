@@ -1,4 +1,4 @@
-import { DatabaseSync, backup as sqliteBackup } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
@@ -22,8 +22,9 @@ export function safeRelativePath(value: string): string {
 
 export function resolveProjectPath(directory: string, relative: string): string {
   const root = path.resolve(directory);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
   const target = path.resolve(root, ...safeRelativePath(relative).split('/'));
-  if (!target.startsWith(root + path.sep)) fail('素材路径超出项目');
+  if (!target.startsWith(prefix)) fail('素材路径超出项目');
   return target;
 }
 
@@ -159,40 +160,5 @@ export class ProjectStore {
     } finally { rmSync(temporary, { force: true }); }
   }
 
-  saveContent(content: Content, baseRevision?: number): ProjectState {
-    return this.commit(s => {
-      const incoming = structuredClone(content);
-      if (baseRevision !== undefined) {
-        if (!Number.isSafeInteger(baseRevision) || baseRevision < 0 || baseRevision > s.revision) throw new Error('无效的画布保存版本');
-        const submitted = new Set(incoming.nodes.map(n => n.id));
-        incoming.nodes.push(...s.content.nodes.filter(n => (n.createdRevision ?? 0) > baseRevision && !submitted.has(n.id)));
-      }
-      // A clipboard draft can arrive while the renderer is saving an older content
-      // snapshot. Retaining its node also requires retaining the backing entity.
-      const draftIds = new Set(incoming.drafts.map(d => d.id));
-      const excerptIds = new Set(incoming.excerpts.map(e => e.id));
-      for (const node of incoming.nodes) {
-        if (node.type === 'draft' && !draftIds.has(node.entityId)) {
-          const draft = s.content.drafts.find(d => d.id === node.entityId);
-          if (draft) { incoming.drafts.push(draft); draftIds.add(draft.id); }
-        }
-        if (node.type === 'excerpt' && !excerptIds.has(node.entityId)) {
-          const excerpt = s.content.excerpts.find(e => e.id === node.entityId);
-          if (excerpt) { incoming.excerpts.push(excerpt); excerptIds.add(excerpt.id); }
-        }
-      }
-      incoming.imageNotes = { ...s.content.imageNotes, ...incoming.imageNotes };
-      s.content = incoming;
-    });
-  }
-  rename(name: string): ProjectState { return this.commit(s => { s.name = name.trim(); }); }
-  async backup(destinationSqlite: string): Promise<void> {
-    if (this.closed) throw new Error('项目已关闭');
-    const target = path.resolve(destinationSqlite);
-    if (target === path.join(this.directory, DATABASE_NAME) || target === path.join(this.directory, PREVIOUS_NAME)) throw new Error('不能覆盖项目数据库');
-    const temporary = path.join(path.dirname(target), `.snapshot-${randomUUID()}.sqlite`);
-    try { await sqliteBackup(this.db, temporary); renameSync(temporary, target); }
-    finally { rmSync(temporary, { force: true }); }
-  }
   close(): void { if (!this.closed) { this.db.close(); this.closed = true; } }
 }

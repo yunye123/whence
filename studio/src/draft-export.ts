@@ -180,6 +180,6 @@ export function exportBoardMarkdown(board: Board): string {
     }),
   };
   // The original exporter retains quotation snapshots, subtitles and external material links.
-  return tidyBlankLines(exportMarkdown(portable));
+  return tidyBlankLines(exportMarkdown(portable, board.nodes));
 }
 

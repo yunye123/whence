@@ -8,7 +8,7 @@ export interface AgentBoardReply { status: number; body: string }
 /** Loopback bridge. The open canvas answers; this server does not keep a copy. */
 export function startAgentBoardServer(ask: (boardId: string, method: 'GET' | 'PUT', body: string) => Promise<AgentBoardReply>): Promise<{ port: number; close: () => Promise<void> }> {
   const server = http.createServer((request, response) => {
-    void handle(request, response, ask);
+    void handle(request, response, ask).catch(() => send(response, 500, '{"error":"没有读成。"}'));
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -36,7 +36,9 @@ export async function registerAgentPort(pageUrl: string, token: string, port: nu
 
 async function handle(request: http.IncomingMessage, response: http.ServerResponse, ask: (boardId: string, method: 'GET' | 'PUT', body: string) => Promise<AgentBoardReply>): Promise<void> {
   if (!isLoopback(request.socket.remoteAddress)) { send(response, 403, '{"error":"只接受本机访问。"}'); return; }
-  const pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname;
+  let pathname: string;
+  try { pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname; }
+  catch { send(response, 400, '{"error":"请求地址格式不正确。"}'); return; }
   const match = UUID.exec(pathname);
   if (!match || (request.method !== 'GET' && request.method !== 'PUT')) {
     send(response, 404, '{"error":"请使用来处导出里复制的本地链接。GET 读取，PUT 写入。"}');

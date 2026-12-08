@@ -16,7 +16,9 @@ export function splitsTextCharacter(text: string, offset: number): boolean {
   return offset > 0 && offset < text.length && /[\uD800-\uDBFF]/.test(text[offset - 1]) && /[\uDC00-\uDFFF]/.test(text[offset]);
 }
 
-/** Capture a small, literal neighborhood without splitting an emoji at the 64-unit boundary. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** Capture a small, literal neighborhood without splitting an emoji or capturing lone surrogates. */
 export function createTextAnchor(sourceBody: string, from: number, to: number): TextAnchor {
   const body = normalizeTextBody(sourceBody);
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > body.length
@@ -24,7 +26,16 @@ export function createTextAnchor(sourceBody: string, from: number, to: number): 
   let prefixFrom = Math.max(0, from - TEXT_ANCHOR_CONTEXT), suffixTo = Math.min(body.length, to + TEXT_ANCHOR_CONTEXT);
   if (splitsTextCharacter(body, prefixFrom)) prefixFrom++;
   if (splitsTextCharacter(body, suffixTo)) suffixTo--;
-  return { from, to, prefix: body.slice(prefixFrom, from), suffix: body.slice(to, suffixTo) };
+  let prefix = body.slice(prefixFrom, from);
+  let suffix = body.slice(to, suffixTo);
+  // Trim prefix past the last lone surrogate and suffix before the first lone surrogate
+  // so both stay exact contiguous slices of `body` while always passing `validateNode`.
+  let lastBad = -1;
+  for (const m of prefix.matchAll(LONE_SURROGATE)) lastBad = m.index! + 1;
+  if (lastBad > 0) prefix = prefix.slice(lastBad);
+  const firstBad = suffix.search(LONE_SURROGATE);
+  if (firstBad >= 0) suffix = suffix.slice(0, firstBad);
+  return { from, to, prefix, suffix };
 }
 
 function validAnchor(anchor: TextAnchor | undefined, textLength: number): anchor is TextAnchor {
@@ -35,9 +46,17 @@ function validAnchor(anchor: TextAnchor | undefined, textLength: number): anchor
     && normalizeTextBody(anchor.prefix) === anchor.prefix && normalizeTextBody(anchor.suffix) === anchor.suffix;
 }
 
+function isLoneSurrogateAt(text: string, index: number): boolean {
+  if (index < 0 || index >= text.length) return false;
+  const code = text.charCodeAt(index);
+  if (code >= 0xd800 && code <= 0xdbff) return index + 1 >= text.length || text.charCodeAt(index + 1) < 0xdc00 || text.charCodeAt(index + 1) > 0xdfff;
+  if (code >= 0xdc00 && code <= 0xdfff) return index === 0 || text.charCodeAt(index - 1) < 0xd800 || text.charCodeAt(index - 1) > 0xdbff;
+  return false;
+}
+
 function contextMatches(body: string, match: TextAnchorMatch, anchor: TextAnchor): boolean {
-  const before = anchor.prefix === '' ? match.from === 0 : body.slice(Math.max(0, match.from - anchor.prefix.length), match.from) === anchor.prefix;
-  const after = anchor.suffix === '' ? match.to === body.length : body.slice(match.to, match.to + anchor.suffix.length) === anchor.suffix;
+  const before = anchor.prefix === '' ? (match.from === 0 || isLoneSurrogateAt(body, match.from - 1)) : body.slice(Math.max(0, match.from - anchor.prefix.length), match.from) === anchor.prefix;
+  const after = anchor.suffix === '' ? (match.to === body.length || isLoneSurrogateAt(body, match.to)) : body.slice(match.to, match.to + anchor.suffix.length) === anchor.suffix;
   return before && after;
 }
 

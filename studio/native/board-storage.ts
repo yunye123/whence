@@ -1,8 +1,7 @@
 import fs from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { validateBoard } from '../src/storage';
+import { cardMediaIds, rewritePictureRefs, validateBoard } from '../src/storage';
 import type { Board, BoardNode } from '../src/model';
 
 export interface DirectoryChoice { id: string; directory: string }
@@ -16,9 +15,23 @@ export type BoardOpenResult = BoardOpenedResult | BoardRecoveryAvailable;
 interface Location extends DirectoryChoice { boardId: string }
 interface SourceMedia { entry: MediaEntry; file: string }
 const MAX_FILE = 64 * 1024 * 1024;
+const MAX_MEDIA = 10_000;
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 const types: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif', 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov', 'video/ogg': '.ogv', 'video/x-m4v': '.m4v' };
 const hash = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
-async function fileHash(file: string) { const digest = createHash('sha256'); for await (const part of createReadStream(file)) digest.update(part); return digest.digest('hex'); }
+async function fileHash(file: string) {
+  const digest = createHash('sha256');
+  const handle = await fs.open(file, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    while (true) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      digest.update(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
+    }
+  } finally { await handle.close(); }
+  return digest.digest('hex');
+}
 async function atomic(file: string, content: string | Uint8Array) {
   const temp = `${file}.${randomUUID()}.next`;
   try { await fs.writeFile(temp, content, { flag: 'wx' }); await fs.rename(temp, file); }
@@ -71,6 +84,8 @@ export class BoardStorage {
       for (const node of clean.nodes) {
         if (node.data.mediaId) node.data.mediaId = mediaIds.get(node.data.mediaId)!;
         if (node.data.url?.startsWith('media:')) node.data.url = `field-media://pending/${node.data.mediaId ?? mediaIds.get(this.nativeMediaId(node))!}`;
+        node.data.body = rewritePictureRefs(node.data.body, mediaIds);
+        if (node.data.pictures) node.data.pictures = node.data.pictures.map(item => rewritePictureRefs(item, mediaIds!));
       }
     }
     const location = { id: randomUUID(), directory, boardId: clean.id };
@@ -80,7 +95,7 @@ export class BoardStorage {
     try {
       await fs.mkdir(path.join(directory, 'media'));
       const saved = await this.write(location.id, clean, media, location, sources);
-      const manifest = await this.readManifest(directory); await this.verifyManifest(directory, manifest);
+      const manifest = await this.readManifest(directory);
       this.locations.set(location.id, location);
       try { await this.persist(); } catch (error) { this.locations.delete(location.id); throw error; }
       return { location: { id: location.id, directory }, board: saved, media: this.metadata(manifest) };
@@ -143,9 +158,11 @@ export class BoardStorage {
   private async write(id: string, input: Board, media: StoredMedia[], fresh?: Location, seedSources?: Map<string, SourceMedia>) {
     const entry = fresh ?? await this.location(id); const board = validateBoard(input);
     if (board.id !== entry.boardId || board.storage?.id !== id || board.storage.directory !== entry.directory) throw new Error('存储位置与画布不一致。');
-    if (!Array.isArray(media) || media.length > 500) throw new Error('素材列表无效。');
-    const referenced = new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []));
+    if (!Array.isArray(media) || media.length > MAX_MEDIA) throw new Error('素材列表无效。');
+    if (new Set(media.map(item => item.id)).size !== media.length) throw new Error('本机画布素材有重复身份，保存未完成。');
+    const referenced = new Set(board.nodes.flatMap(node => cardMediaIds(node.data)));
     const entries: MediaEntry[] = [];
+    const entryIds = new Set<string>();
     for (const item of media) {
       text(item.id, '素材 ID', 160); text(item.name, '素材名称', 500); text(item.createdAt, '素材时间', 80);
       if (!referenced.has(item.id) || !types[item.mime] || !(item.data instanceof Uint8Array) || !item.data.length || item.data.byteLength > MAX_FILE) throw new Error('画布包含无效或超过 64 MB 的素材。');
@@ -155,16 +172,18 @@ export class BoardStorage {
       if (existing?.isSymbolicLink()) throw new Error('素材文件被替换成链接，保存已停止。');
       if (!existing || existing.size !== item.data.length || await fileHash(destination) !== sha256) await atomic(destination, item.data);
       entries.push({ id: item.id, name: item.name, mime: item.mime, createdAt: item.createdAt, file, size: item.data.length, sha256 });
+      entryIds.add(item.id);
     }
-    if (new Set(entries.map(item => item.id)).size !== entries.length) throw new Error('本机画布素材有重复身份，保存未完成。');
     for (const url of this.folderUrls(board)) if (new URL(url).hostname !== id) throw new Error('画布媒体引用了其他存储目录。');
     const sources = seedSources ?? await this.sourceMedia(board, media);
     for (const { entry: item, file: source } of sources.values()) {
-      if (entries.some(value => value.id === item.id)) continue;
+      if (entryIds.has(item.id)) continue;
       const destination = path.join(entry.directory, item.file);
       const existing = await fs.lstat(destination).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
       if (existing?.isSymbolicLink()) throw new Error('素材文件被替换成链接，保存已停止。');
-      if (!existing || existing.size !== item.size || await fileHash(destination) !== item.sha256) {
+      const sameVerifiedFile = !seedSources && existing && existing.size === item.size
+        && path.resolve(source).toLowerCase() === path.resolve(destination).toLowerCase();
+      if (!sameVerifiedFile && (!existing || existing.size !== item.size || await fileHash(destination) !== item.sha256)) {
         const temp = `${destination}.${randomUUID()}.next`;
         try {
           await fs.copyFile(source, temp);
@@ -173,9 +192,10 @@ export class BoardStorage {
         } finally { await fs.rm(temp, { force: true }); }
       }
       entries.push(item);
+      entryIds.add(item.id);
     }
-    if ([...referenced].some(mediaId => !entries.some(item => item.id === mediaId))) throw new Error('本机画布缺少引用的素材，保存未完成。');
-    if (entries.length > 500) throw new Error('本机画布引用的素材超过 500 项，请拆分画布后保存。');
+    if ([...referenced].some(mediaId => !entryIds.has(mediaId))) throw new Error('本机画布缺少引用的素材，保存未完成。');
+    if (entries.length > MAX_MEDIA) throw new Error(`本机画布引用的素材超过 ${MAX_MEDIA} 项，请拆分画布后保存。`);
     for (const node of board.nodes) {
       if (!node.data.mediaId && node.data.url?.startsWith('media:')) node.data.url = `field-media://${id}/${this.nativeMediaId(node)}`;
       if (node.data.poster?.startsWith('media:')) delete node.data.poster;
@@ -195,7 +215,7 @@ export class BoardStorage {
     return [...board.nodes.flatMap(node => [node.data.url, node.data.poster]), board.cover].filter((url): url is string => Boolean(url?.startsWith('field-media:')));
   }
   private async sourceMedia(board: Board, media: StoredMedia[]): Promise<Map<string, SourceMedia>> {
-    if (!Array.isArray(media) || media.length > 500) throw new Error('素材列表无效。');
+    if (!Array.isArray(media) || media.length > MAX_MEDIA) throw new Error('素材列表无效。');
     const result = new Map<string, SourceMedia>(), supplied = new Set(media.map(item => item.id)), origins = new Map<string, string>();
     const manifests = new Map<string, Promise<{ directory: string; manifest: Manifest }>>();
     const folder = (id: string) => {
@@ -211,9 +231,9 @@ export class BoardStorage {
       result.set(id, { entry: item, file: await this.verifiedMedia(source.directory, item) });
       origins.set(id, sourceId);
     };
-    for (const node of board.nodes) if (node.data.mediaId && !supplied.has(node.data.mediaId)) {
+    for (const node of board.nodes) for (const mediaId of cardMediaIds(node.data)) if (!supplied.has(mediaId)) {
       if (!board.storage) throw new Error('本机画布缺少引用的素材，保存未完成。');
-      await append(node.data.mediaId, board.storage.id);
+      await append(mediaId, board.storage.id);
     }
     for (const rawUrl of this.folderUrls(board)) { const url = new URL(rawUrl); await append(url.pathname.slice(1), url.hostname); }
     for (const node of board.nodes) if (!node.data.mediaId && node.data.url?.startsWith('media:')) {
@@ -274,13 +294,13 @@ export class BoardStorage {
     try { manifest = JSON.parse(await fs.readFile(file, 'utf8')) as Manifest; }
     catch (error) { if (error instanceof SyntaxError) throw new Error('画布描述文件损坏，无法解析。'); throw error; }
     if (!manifest || typeof manifest !== 'object') throw new Error('不支持的本机画布格式。');
-    if (manifest.format !== 'field-folder' || manifest.version !== 1 || !Array.isArray(manifest.media) || manifest.media.length > 500) throw new Error('不支持的本机画布格式。');
+    if (manifest.format !== 'field-folder' || manifest.version !== 1 || !Array.isArray(manifest.media) || manifest.media.length > MAX_MEDIA) throw new Error('不支持的本机画布格式。');
     const board = validateBoard(manifest.board);
     if (typeof manifest.savedAt !== 'string' || !Number.isFinite(Date.parse(manifest.savedAt))) throw new Error('画布保存时间无效。');
     if (new Set(manifest.media.map(item => item.id)).size !== manifest.media.length || new Set(manifest.media.map(item => item.file)).size !== manifest.media.length) throw new Error('画布素材记录有重复身份。');
     for (const item of manifest.media) { text(item.id, '素材 ID', 160); text(item.name, '素材名称', 500); text(item.createdAt, '素材时间', 80); }
     for (const item of manifest.media) if (!/^media\/[a-z0-9-]+\.(png|jpg|webp|gif|avif|mp4|webm|mov|ogv|m4v)$/.test(item.file) || !Number.isSafeInteger(item.size) || item.size < 1 || !/^[a-f0-9]{64}$/.test(item.sha256) || !types[item.mime]) throw new Error('画布素材记录无效。');
-    const references = new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []));
+    const references = new Set(board.nodes.flatMap(node => cardMediaIds(node.data)));
     for (const rawUrl of this.folderUrls(board)) { const url = new URL(rawUrl); if (url.hostname !== board.storage?.id) throw new Error('本机视频引用了其他画布目录。'); references.add(url.pathname.slice(1)); }
     if (manifest.media.length !== references.size || [...references].some(id => !manifest.media.some(item => item.id === id))) throw new Error('画布缺少引用的素材或存在多余的素材记录。');
     return { ...manifest, board };

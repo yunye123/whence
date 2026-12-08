@@ -1,16 +1,14 @@
 import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
-import { request as httpRequest, type IncomingMessage } from 'node:http';
-import { request as httpsRequest } from 'node:https';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { runProcess, toolPaths, type MediaOptions } from '../../electron/media';
 import type { Source } from '../../shared/types';
 import { normalizeXLink, type XMedia, type XPost } from '../shared/x-import';
+import { detectImageMagic, isPublicHostOrIp, openPinnedPublicResponse } from './public-http';
 
 /** X正文与用户粘贴的分享文案分别保存；旧来源记录没有这些可选字段。 */
 export type XVideoSource = Source & {
@@ -51,13 +49,7 @@ const domainIs = (host: string, domain: string) => host === domain || host.endsW
 
 /** Only public destinations are supported. The direct downloader also validates DNS and every redirect. */
 export function isPublicAddress(address: string): boolean {
-  const host = address.toLowerCase().replace(/^\[|\]$/g, '');
-  if (isIP(host) === 4) {
-    const [a, b] = host.split('.').map(Number);
-    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && [18, 19].includes(b)));
-  }
-  if (isIP(host) === 6) return /^(2|3)[0-9a-f]{0,3}:/.test(host) && !host.startsWith('2001:db8:');
-  return host.includes('.') && !host.endsWith('.local') && !host.endsWith('.localhost') && !host.endsWith('.internal') && host !== 'localhost';
+  return isPublicHostOrIp(address);
 }
 
 function validatePublicUrl(value: string): URL {
@@ -127,34 +119,31 @@ export function selectXVideo(post: XPost, input: VideoInput): XMedia {
   return selected;
 }
 
-async function openPublicUrl(value: string, options: MediaOptions, redirects = 0, referer?: string, accept = 'video/*,application/octet-stream;q=0.9,*/*;q=0.5', kind: '视频' | '图片' = '视频'): Promise<IncomingMessage> {
-  if (options.signal?.aborted) throw abortError();
-  if (redirects > 5) throw new Error('视频链接重定向次数过多，请重新复制分享链接。');
-  const url = validatePublicUrl(value);
-  const addresses = await lookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true });
-  if (!addresses.length || addresses.some(item => !isPublicAddress(item.address))) throw new Error('视频链接指向非公开网络地址，无法导入。');
-  const selected = addresses.find(item => item.family === 4) || addresses[0];
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
-      signal: options.signal, headers: { 'User-Agent': 'Mozilla/5.0 FIELD/0.1', Accept: accept, ...(referer ? { Referer: referer } : {}) },
-      // Pin the validated address; do not resolve the host again in the socket connection.
-      lookup: ((_host: string, lookupOptions: { all?: boolean }, callback: (...args: unknown[]) => void) => lookupOptions.all ? callback(null, [selected]) : callback(null, selected.address, selected.family)) as never,
-    }, resolve);
-    request.setTimeout(25_000, () => request.destroy(new Error('视频服务器响应超时，请稍后重试。')));
-    request.on('error', reject); request.end();
+async function openPublicUrl(value: string, options: MediaOptions, _redirects = 0, referer?: string, accept = 'video/*,application/octet-stream;q=0.9,*/*;q=0.5', kind: '视频' | '图片' = '视频'): Promise<IncomingMessage> {
+  const { response } = await openPinnedPublicResponse(value, {
+    validateUrl: validatePublicUrl,
+    signal: options.signal,
+    timeoutMs: 25_000,
+    headers: { 'User-Agent': 'Mozilla/5.0 FIELD/0.1', Accept: accept, ...(referer ? { Referer: referer } : {}) },
+    messages: {
+      aborted: abortError,
+      tooManyRedirects: '视频链接重定向次数过多，请重新复制分享链接。',
+      nonPublic: '视频链接指向非公开网络地址，无法导入。',
+      timeout: '视频服务器响应超时，请稍后重试。',
+    },
   });
-  if ([301, 302, 303, 307, 308].includes(response.statusCode || 0) && response.headers.location) {
-    const next = new URL(response.headers.location, url).href; response.destroy();
-    return openPublicUrl(next, options, redirects + 1, referer, accept, kind);
+  if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
+    response.destroy();
+    throw new Error(`${kind}服务器返回 ${response.statusCode || '未知错误'}，链接可能已过期。`);
   }
-  if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) { response.destroy(); throw new Error(`${kind}服务器返回 ${response.statusCode || '未知错误'}，链接可能已过期。`); }
   return response;
 }
 
 async function downloadDirect(url: string, tmp: string, options: MediaOptions, referer?: string, xMedia = false, stem = 'source') {
   const xResponse = xMedia ? await (await import('./x-public-request')).openXPublicResponse(url, { purpose: 'video', signal: options.signal }) : undefined;
   const response = xResponse ? Readable.from(xResponse.body) : await openPublicUrl(url, options, 0, referer ? validatePublicUrl(referer).href : undefined);
-  const size = xResponse ? xResponse.contentLength || 0 : Number((response as IncomingMessage).headers['content-length'] || 0);
+  const rawSize = xResponse ? xResponse.contentLength || 0 : Number((response as IncomingMessage).headers['content-length'] || 0);
+  const size = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 0;
   try {
     if (size > MAX_BYTES) { response.destroy(); throw new Error('单条视频超过 2 GB，当前无法自动导入。'); }
     const extension = new URL(url).pathname.match(directExtension)?.[0].toLowerCase() || '.mp4';
@@ -178,10 +167,8 @@ async function downloadDirect(url: string, tmp: string, options: MediaOptions, r
 const IMAGE_BYTES = 40 * 1024 * 1024;
 
 function imageExtension(url: string, contentType: string, head: Buffer): string | undefined {
-  if (head.length >= 12 && head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WEBP') return '.webp';
-  if (head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return '.png';
-  if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8) return '.jpg';
-  if (head.length >= 6 && (head.toString('ascii', 0, 6) === 'GIF87a' || head.toString('ascii', 0, 6) === 'GIF89a')) return '.gif';
+  const magic = detectImageMagic(head);
+  if (magic) return magic.ext;
   if (/webp/i.test(contentType)) return '.webp';
   if (/png/i.test(contentType)) return '.png';
   if (/jpe?g/i.test(contentType)) return '.jpg';
@@ -265,10 +252,13 @@ export async function downloadVideo(input: string, projectDir: string, options: 
       try { await runProcess(tools.python, ['-m', 'yt_dlp', '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--no-colors', '--newline', '--progress', '--socket-timeout', '25', '--retries', '1', '--extractor-retries', '1', '--max-filesize', '2G', '--ffmpeg-location', path.dirname(tools.ffmpeg), '-f', 'bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b', '--merge-output-format', 'mp4', '-o', path.join(tmp, 'source.%(ext)s'), '--print', 'after_move:FIELD_FILE:%(filepath)s', '--progress-template', 'download:FIELD_PROGRESS:%(progress._percent_str)s', '--write-info-json', '--', normalized.url], {
         ...timedOptions, onLine(line) {
           if (line.startsWith('FIELD_FILE:')) filePath = line.slice('FIELD_FILE:'.length).trim();
-          const percentage = line.match(/FIELD_PROGRESS:\s*([\d.]+)%/);
+          const percentage = line.match(/FIELD_PROGRESS:\s*(\d+(?:\.\d+)?)%/);
           if (percentage) {
-            lastDownloadProgress = Math.max(lastDownloadProgress, 5 + Math.min(100, Number(percentage[1])) * 0.85);
-            options.onProgress?.(lastDownloadProgress, `正在下载${normalized.platform}视频`);
+            const parsedPct = Number(percentage[1]);
+            if (Number.isFinite(parsedPct)) {
+              lastDownloadProgress = Math.max(lastDownloadProgress, 5 + Math.min(100, Math.max(0, parsedPct)) * 0.85);
+              options.onProgress?.(lastDownloadProgress, `正在下载${normalized.platform}视频`);
+            }
           }
         },
       }); } catch (error) {

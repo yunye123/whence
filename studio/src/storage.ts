@@ -289,8 +289,10 @@ export function mergeFolderMedia(workspace: Workspace, source: Board, saved: Boa
   let changed = false;
   const boards = workspace.boards.map(board => {
     if (board.id !== source.id || board.storage?.id !== source.storage?.id) return board;
+    const beforeById = new Map(source.nodes.map(item => [item.id, item] as const));
+    const afterById = new Map(saved.nodes.map(item => [item.id, item] as const));
     const nodes = board.nodes.map(node => {
-      const before = source.nodes.find(item => item.id === node.id), after = saved.nodes.find(item => item.id === node.id);
+      const before = beforeById.get(node.id), after = afterById.get(node.id);
       if (!before || !after || node.data.url !== before.data.url || node.data.mediaId !== before.data.mediaId || node.data.nativeAssetId !== before.data.nativeAssetId || node.data.nativeProjectId !== before.data.nativeProjectId) return node;
       const urlChanged = after.data.url !== before.data.url;
       const removePoster = before.data.poster?.startsWith('media:') && !after.data.poster && node.data.poster === before.data.poster;
@@ -323,7 +325,7 @@ export async function saveWorkspace(workspace: Workspace, options: { folders?: b
     try {
       if (typeof window === 'undefined' || !window.fieldBoardStorage) throw new Error('请使用来处桌面版完成目录保存。');
       const media = [];
-      for (const mediaId of new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []))) {
+      for (const mediaId of new Set(board.nodes.flatMap(node => referencedMediaIds(node.data)))) {
         const record = await getMedia(mediaId); if (!record) fail('画布素材缺失，自定义目录尚未更新。');
         media.push({ id: record.id, name: record.name, mime: record.mime, createdAt: record.createdAt, data: new Uint8Array(await record.blob.arrayBuffer()) });
       }
@@ -354,7 +356,7 @@ export async function openLocalBoard(workspace?: Workspace, options: { onRecover
     result = await window.fieldBoardStorage.recoverPrevious(result.recoveryId);
     if (!result) return null;
   }
-  const board = validateBoard(result.board); const referenced = new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []));
+  const board = validateBoard(result.board); const referenced = new Set(board.nodes.flatMap(node => referencedMediaIds(node.data)));
   const records: MediaRecord[] = [];
   for (const item of result.media) if (referenced.has(item.id)) {
     const bytes = await window.fieldBoardStorage.readMedia(board.storage!.id, item.id);
@@ -371,7 +373,7 @@ export async function exportLocalBoardDirectory(value: Board): Promise<{ status:
   if (!window.fieldBoardStorage) throw new Error('完整目录副本需要来处桌面版。');
   const board = validateBoard(value);
   const media = [];
-  for (const mediaId of new Set(board.nodes.flatMap(node => node.data.mediaId ? [node.data.mediaId] : []))) {
+  for (const mediaId of new Set(board.nodes.flatMap(node => referencedMediaIds(node.data)))) {
     const record = await getMedia(mediaId);
     if (!record || !(record.blob instanceof Blob) || !record.blob.size) throw new Error('引用的本机素材缺失，完整副本尚未建立。请从原备份恢复后重试。');
     media.push({ id: record.id, name: record.name, mime: record.mime, createdAt: record.createdAt, data: new Uint8Array(await record.blob.arrayBuffer()) });
@@ -449,20 +451,22 @@ function referencedMediaIds(data: CardData): string[] {
   for (const match of data.body.matchAll(/field-picture:([^\s:)]+):([1-9]\d*)/g)) ids.push(match[1]);
   return ids;
 }
-function rewritePictureRefs(value: string, mediaIds: Map<string, string>): string {
+export function rewritePictureRefs(value: string, mediaIds: ReadonlyMap<string, string>): string {
   return value.replace(/field-picture:([^\s:)]+):([1-9]\d*)/g, (all, id: string, ordinal: string) => mediaIds.has(id) ? `field-picture:${mediaIds.get(id)}:${ordinal}` : all);
 }
+const MAX_BOARD_MEDIA = 10_000;
 export async function exportBoard(board: Board): Promise<Blob> {
   const clean = validateBoard(board);
   delete clean.storage;
   delete clean.groupId;
   const references = new Set(clean.nodes.flatMap(node => referencedMediaIds(node.data)));
+  if (references.size > MAX_BOARD_MEDIA) fail('画布引用的媒体文件数量超过便携包上限，请拆分画布后导出。');
   const media: PackedMedia[] = [];
   for (const node of clean.nodes) {
     const data = node.data;
     if (data.pictures?.some(item => /^(media|field-media):/.test(item)) || ((/^(media|field-media):/.test(data.url??'') || data.poster?.startsWith('media:')) && !data.mediaId)) fail(`“${data.title}”引用的是本机上的原文件，便携画布文件无法携带。请使用“另存完整画布目录”建立含素材的独立副本。`);
     if (/^(media|field-media):/.test(data.url??'')) delete data.url;
-    if (data.poster?.startsWith('media:')) delete data.poster;
+    if (/^(media|field-media):/.test(data.poster??'')) delete data.poster;
     for (const key of Object.keys(data)) if (key.startsWith('native')) delete data[key];
     // A portable copy cannot own a running desktop task. Preserve its source and
     // completed media, but make continuation an explicit action on the new device.
@@ -470,7 +474,7 @@ export async function exportBoard(board: Board): Promise<Blob> {
       data.videoImport = { ...data.videoImport, status: 'interrupted', message: '此画布副本的导入尚未完成，可点击重试继续。', updatedAt: new Date().toISOString() };
     }
   }
-  if (clean.cover?.startsWith('media:')) delete clean.cover;
+  if (/^(media|field-media):/.test(clean.cover??'')) delete clean.cover;
   let totalBytes = 0;
   for (const mediaId of references) {
     const record = await getMedia(mediaId);
@@ -496,7 +500,7 @@ export async function importBoard(file: File): Promise<Board> {
   const board = validateBoard(packed.board, true);
   const references = new Set(board.nodes.flatMap(node => referencedMediaIds(node.data)));
   let totalBytes = 0;
-  const media = array(packed.media, '媒体文件', STORAGE_LIMITS.nodes).map(item => {
+  const media = array(packed.media, '媒体文件', MAX_BOARD_MEDIA).map(item => {
     const entry = object(item, '媒体文件'); keys(entry, ['id', 'name', 'mime', 'createdAt', 'data'], '媒体文件');
     const mediaId = id(entry.id, '媒体 ID');
     if (!references.has(mediaId)) fail('画布包包含未被引用的媒体文件。');
