@@ -1,6 +1,6 @@
 import { isToolGapMessage, missingToolsMessage, TRANSCRIPTION_GATES } from '../../native/transcription-readiness';
 import type { ToastOptions } from '../shell/Toasts';
-import { requestMediaTools } from './media-tools-open';
+import { requestMediaTools } from './dialog-openers';
 
 /** The same check the desktop already runs. Absent in a browser, so the caller continues and the service explains later. */
 export async function desktopTranscriptionGap(): Promise<string | null> {

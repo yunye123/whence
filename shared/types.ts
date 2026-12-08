@@ -16,21 +16,10 @@ export interface StudioAPI {
   /** Select an existing parent directory and create a new child named after the project. */
   createProject(name: string, parentDirectory?: string): Promise<ProjectState | null>;
   openProject(directory?: string): Promise<ProjectState | null>;
-  renameProject(name: string): Promise<ProjectState>;
-  saveContent(content: Content, baseRevision?: number): Promise<ProjectState>;
   importFiles(paths?: string[], sourceId?: string): Promise<void>;
-  importLink(text: string): Promise<void>;
-  importClipboard(): Promise<void>;
   transcribe(assetId: string, cpu?: boolean): Promise<void>;
-  cancelJob(jobId: string): Promise<void>;
-  retryJob(jobId: string): Promise<void>;
-  screenshot(assetId: string, timeMs: number): Promise<void>;
-  exportDocument(kind: 'txt' | 'md' | 'srt', entityId: string, destination?: string): Promise<string | null>;
-  exportProject(destination?: string): Promise<string | null>;
-  restoreProject(archive?: string, destination?: string): Promise<ProjectState | null>;
   diagnostics(): Promise<Diagnostics>;
   mediaUrl(projectId: string, relativePath: string): string;
-  filePath(file: File): string;
   openExternal(url: string): Promise<void>;
   onState(callback: (state: ProjectState) => void): () => void;
   onFlush(callback: () => Promise<void>): () => void;

@@ -4,6 +4,7 @@ import { Decoration, EditorView, WidgetType, drawSelection, keymap, placeholder 
 import type { ViewUpdate } from '@codemirror/view';
 import { defaultKeymap, isolateHistory, redo, undo } from '@codemirror/commands';
 import type { DraftEditorHandle } from '../draft-editor/handle';
+import { minimalChange } from '../draft-editor/limits';
 import { analyzeDraftReferences, referenceExtension, referenceScope, referenceSpans, setReferenceInfo } from '../draft-editor/references';
 import type { ReferenceInfo } from '../draft-editor/references';
 import { markdownExtension } from '../draft-editor/markdown';
@@ -28,16 +29,6 @@ const fromCell = Annotation.define<boolean>();
 
 export type CaretHint = 'start' | 'end' | { x: number; y: number };
 const editable = (line: ScriptLine) => line.kind !== 'code';
-
-/** Smallest single change that turns `before` into `after`. */
-function minimalChange(before: string, after: string): TextChange {
-  let start = 0;
-  const limit = Math.min(before.length, after.length);
-  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start++;
-  let endBefore = before.length, endAfter = after.length;
-  while (endBefore > start && endAfter > start && before.charCodeAt(endBefore - 1) === after.charCodeAt(endAfter - 1)) { endBefore--; endAfter--; }
-  return { from: start, to: endBefore, insert: after.slice(start, endAfter) };
-}
 
 const shiftRange = (range: SelectionRange, offset: number) => EditorSelection.range(range.anchor + offset, range.head + offset);
 const blankLineAt = (text: string, position: number) => {

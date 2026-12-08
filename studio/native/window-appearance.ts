@@ -1,6 +1,6 @@
 import type { BrowserWindow, IpcMain, IpcMainEvent, NativeTheme } from 'electron';
-import fs from 'node:fs';
 import path from 'node:path';
+import { readJsonObject, writeJsonAtomic } from './json-store';
 
 /**
  * CORE-29: the desktop window's own colour, shown before the page paints (cold start, while loading, resizing). It
@@ -19,10 +19,8 @@ const valid = (value: unknown): value is AppearancePreference => value === 'ligh
 
 /** The saved choice; 'system' when nothing usable is saved (first start, unreadable file), as in the page. */
 export function savedAppearance(directory: string): AppearancePreference {
-  try {
-    const value = JSON.parse(fs.readFileSync(path.join(directory, APPEARANCE_FILE), 'utf8'))?.preference;
-    return valid(value) ? value : 'system';
-  } catch { return 'system'; }
+  const value = readJsonObject(path.join(directory, APPEARANCE_FILE))?.preference;
+  return valid(value) ? value : 'system';
 }
 
 export function windowGround(preference: AppearancePreference, systemDark: boolean): string {
@@ -30,10 +28,7 @@ export function windowGround(preference: AppearancePreference, systemDark: boole
 }
 
 export function saveAppearance(directory: string, preference: AppearancePreference): void {
-  const target = path.join(directory, APPEARANCE_FILE);
-  const temporary = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, JSON.stringify({ preference }));
-  fs.renameSync(temporary, target);
+  writeJsonAtomic(path.join(directory, APPEARANCE_FILE), { preference });
 }
 
 interface Electron { ipcMain: IpcMain; nativeTheme: NativeTheme; directory: string }

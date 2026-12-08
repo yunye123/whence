@@ -1,9 +1,3 @@
-import { FileText, Frame, Image, Link2, Quote, StickyNote, Video } from 'lucide-react';
-import type { CardKind } from '../model';
-
-/** Icon used for each card kind in the materials list and the outline view. */
-export const icons: Record<CardKind, typeof FileText> = { video: Video, image: Image, note: StickyNote, quote: Quote, draft: FileText, link: Link2, frame: Frame };
-
 /** Chinese accessibility copy handed to React Flow's `ariaLabelConfig`. */
 export const canvasAriaLabels = {
   'node.a11yDescription.default':'按 Enter 或空格选择卡片，按方向键移动，按 Delete 移除，按 Esc 取消选择。',

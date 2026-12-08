@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleHelp, KeyRound, Search, Wrench } from 'lucide-react';
-import { requestTranslationSettings } from '../app/translation-settings-open';
-import { requestMediaTools } from '../app/media-tools-open';
+import { requestMediaTools, requestTranslationSettings } from '../app/dialog-openers';
 import type { Board, Workspace } from '../model';
 import BoardLibrary from '../BoardLibrary';
 import ThemeControl from '../ThemeControl';

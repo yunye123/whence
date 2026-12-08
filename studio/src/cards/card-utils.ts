@@ -1,27 +1,6 @@
-import { FileText, Film, Image, Link2, Maximize2, Quote, StickyNote } from 'lucide-react';
-import { timecode, type CardData, type CardKind, type Citation, type TranscriptLine, type VideoImportState, type VideoImportStatus } from '../model';
+import type { CardData, TranscriptLine, VideoImportState, VideoImportStatus } from '../model';
 import { plainMarkdown, quoteDisplayTitle } from '../source-location';
 import type { ExcerptMark, StationeryKind } from './types';
-
-export const kindIcons = {
-  video: Film,
-  image: Image,
-  note: StickyNote,
-  quote: Quote,
-  draft: FileText,
-  link: Link2,
-  frame: Maximize2,
-} satisfies Record<CardKind, unknown>;
-
-export const importLabels: Record<VideoImportStatus, string> = {
-  queued: '等待处理',
-  downloading: '下载视频',
-  transcribing: '提取逐字稿',
-  completed: '已完成',
-  failed: '导入未完成',
-  cancelled: '已取消',
-  interrupted: '任务已中断',
-};
 
 /** The one status line on the card's meta row while a link import runs (§6.8 “下载中 34%”). */
 export const importStateLabels: Record<VideoImportStatus, string> = {
@@ -55,22 +34,6 @@ export function webLink(url?: string) {
   } catch {
     return undefined;
   }
-}
-
-/** Strips Markdown image and link syntax so the canvas preview reads as plain prose. */
-export function draftPreviewText(body: string) {
-  return body
-    .replace(/!\[([^\]\n]*)\]\((?:\([^()\n]*\)|[^()\n])*\)/g, (_match, label: string) => label || '图片')
-    .replace(
-      /\[([^\]\n]*)\]\(\s*<?(?:field:\/\/node\/|https?:\/\/)(?:\([^()\n]*\)|[^()\n])*\)/g,
-      (_match, label: string) => label,
-    );
-}
-
-/** `mm:ss – mm:ss` for timed citations, otherwise a generic source action. */
-export function citationTimeLabel(citation: Citation) {
-  if (citation.start === undefined) return '查看来源';
-  return `${timecode(citation.start)}${citation.end !== undefined ? ` – ${timecode(citation.end)}` : ''}`;
 }
 
 /** Imported text (Markdown / TXT) is stored as a note tagged “文字资料”; it renders as a text source (§6.10). */

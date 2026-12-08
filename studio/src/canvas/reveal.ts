@@ -111,12 +111,6 @@ export function startAreaZoom(target: Rect, size: CanvasSize, insets: SafeInsets
   return zoom >= START_SNAP ? 1 : Math.max(minZoom, Math.floor(zoom * 100) / 100);
 }
 
-/** Whether the whole start area shows at `minZoom` or above (its last pixels may use the bottom comfort gap). */
-export function startAreaFits(target: Rect, size: CanvasSize, insets: SafeInsets, minZoom = START_MIN_ZOOM, slack = 24): boolean {
-  const screen = visibleScreenRect(size, insets);
-  return target.width * minZoom <= screen.width + EPSILON && target.height * minZoom <= screen.height + Math.max(0, slack) + EPSILON;
-}
-
 /**
  * Lowest first-open zoom for a tray of pictures only (CORE-22, round 4). Below 86% cards switch to the simple tier, which
  * changes text cards (body clamped, hover tools off) but not pictures; a tray label keeps its screen size there (§6.16).

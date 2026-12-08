@@ -4,7 +4,7 @@ import {
   type SurfaceTranslation, type TranslationSurface, type TranslationUpdate,
 } from '../english-translation';
 import type { CardData } from '../model';
-import { requestTranslationSettings } from '../app/translation-settings-open';
+import { requestTranslationSettings } from '../app/dialog-openers';
 
 /**
  * The one control that asks the desktop process to translate English into Chinese.

@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { toolCheckLabel, toolRemedy } from '../../native/transcription-readiness';
 import { useModalControls } from '../shell/ModalShell';
+import { useDesktopSettingsDialog } from './useDesktopSettingsDialog';
 
 type ToolKey = 'python' | 'ffmpeg' | 'ffprobe' | 'model';
 type ToolPaths = Record<ToolKey, string>;
@@ -32,31 +33,12 @@ function toolsBridge() {
 export default function MediaToolsDialog() {
   const modal = useModalControls();
   const baseId = useId();
-  const desktop = !!toolsBridge();
-  const [status, setStatus] = useState<ToolsStatus | null>(null);
   const [paths, setPaths] = useState<ToolPaths>(EMPTY);
   const [checks, setChecks] = useState<ToolCheck[] | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState<'save' | 'check' | 'restore' | ''>('');
-  const [loaded, setLoaded] = useState(!desktop);
-
-  useEffect(() => {
-    const bridge = toolsBridge();
-    if (!bridge) return;
-    let alive = true;
-    void bridge.read().then(value => {
-      if (!alive) return;
-      setStatus(value);
-      setPaths(value.settings);
-      setLoaded(true);
-    }).catch(cause => {
-      if (!alive) return;
-      setError(cause instanceof Error && cause.message ? cause.message : '没有读到这台电脑上的工具位置。');
-      setLoaded(true);
-    });
-    return () => { alive = false; };
-  }, []);
+  const { desktop, status, setStatus, error, setError, notice, setNotice, busy, loaded, run } = useDesktopSettingsDialog<ToolsStatus, 'save' | 'check' | 'restore' | ''>(
+    toolsBridge()?.read,
+    { initialBusy: '', readFallbackError: '没有读到这台电脑上的工具位置。', onLoaded: value => setPaths(value.settings) },
+  );
 
   const apply = (next: ToolsStatus, message: string) => {
     setStatus(next);
@@ -65,51 +47,36 @@ export default function MediaToolsDialog() {
     setNotice(message);
   };
 
-  const save = async () => {
+  const save = () => {
     const bridge = toolsBridge();
     if (!bridge) return;
-    setBusy('save');
-    setError('');
-    setNotice('');
-    try {
+    void run('save', '没有把本机工具保存到这台电脑。', async () => {
       const result = await bridge.save(paths);
       if (!result.ok) { setError(result.error); return; }
       apply(result.status, '已保存。下载和转写会用这些位置。');
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : '没有把本机工具保存到这台电脑。');
-    } finally { setBusy(''); }
+    });
   };
 
-  const restore = async () => {
+  const restore = () => {
     const bridge = toolsBridge();
     if (!bridge) return;
-    setBusy('restore');
-    setError('');
-    setNotice('');
-    try {
+    void run('restore', '没有恢复这台电脑的默认位置。', async () => {
       const result = await bridge.clear();
       if (!result.ok) { setError(result.error); return; }
       apply(result.status, '已恢复这台电脑的默认位置。');
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : '没有恢复这台电脑的默认位置。');
-    } finally { setBusy(''); }
+    });
   };
 
-  const check = async () => {
+  const check = () => {
     const bridge = toolsBridge();
     if (!bridge) return;
-    setBusy('check');
-    setError('');
-    setNotice('');
     setChecks(null);
-    try {
+    void run('check', '没有检查成本机工具。', async () => {
       const result = await bridge.check(paths);
       if (!result.ok) { setError(result.error); return; }
       setChecks(result.checks);
       setNotice(result.checks.every(item => item.ok) ? '这台电脑上的工具都能找到。' : '有几项还没找到。对照下面的说明改路径后再检查。');
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : '没有检查成本机工具。');
-    } finally { setBusy(''); }
+    });
   };
 
   const saved = FIELDS.some(field => status?.settings[field.key]);

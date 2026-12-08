@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useModalControls } from '../shell/ModalShell';
+import { useDesktopSettingsDialog } from './useDesktopSettingsDialog';
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-v4-flash';
@@ -25,34 +26,18 @@ export default function TranslationSettingsDialog() {
   const keyId = useId();
   const urlId = useId();
   const modelId = useId();
-  const desktop = !!settingsBridge();
-  const [status, setStatus] = useState<SettingsStatus | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [visible, setVisible] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [loaded, setLoaded] = useState(!desktop);
-
-  useEffect(() => {
-    const bridge = settingsBridge();
-    if (!bridge) return;
-    let alive = true;
-    void bridge.read().then(value => {
-      if (!alive) return;
-      setStatus(value);
-      setBaseUrl(value.baseUrl);
-      setModel(value.model);
-      setLoaded(true);
-    }).catch(cause => {
-      if (!alive) return;
-      setError(cause instanceof Error && cause.message ? cause.message : '没有读到翻译设置。');
-      setLoaded(true);
-    });
-    return () => { alive = false; };
-  }, []);
+  const { desktop, status, setStatus, error, setError, notice, setNotice, busy, loaded, run } = useDesktopSettingsDialog<SettingsStatus, boolean>(
+    settingsBridge()?.read,
+    {
+      initialBusy: false,
+      readFallbackError: '没有读到翻译设置。',
+      onLoaded: value => { setBaseUrl(value.baseUrl); setModel(value.model); },
+    },
+  );
 
   const apply = (value: SettingsStatus, message: string) => {
     setStatus(value);
@@ -64,34 +49,24 @@ export default function TranslationSettingsDialog() {
     setNotice(message);
   };
 
-  const save = async () => {
+  const save = () => {
     const bridge = settingsBridge();
     if (!bridge) { setError('翻译密钥需要来处桌面版。浏览器里不能保存。'); return; }
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
+    void run(true, '没有把密钥保存到这台电脑。', async () => {
       const result = await bridge.save({ apiKey, baseUrl, model });
       if (!result.ok) { setError(result.error); return; }
       apply(result.status, '已保存。');
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : '没有把密钥保存到这台电脑。');
-    } finally { setBusy(false); }
+    });
   };
 
-  const clear = async () => {
+  const clear = () => {
     const bridge = settingsBridge();
     if (!bridge) return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
+    void run(true, '没有清除这台电脑上的翻译密钥。', async () => {
       const result = await bridge.clear();
       if (!result.ok) { setError(result.error); return; }
       apply(result.status, result.status.fromEnvironment ? '已清除本机保存的密钥。当前仍使用启动时的环境变量。' : '已清除本机保存的密钥。');
-    } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : '没有清除这台电脑上的翻译密钥。');
-    } finally { setBusy(false); }
+    });
   };
 
   const saved = !!status?.saved;

@@ -11,6 +11,7 @@ import { quoteDisplayTitle } from '../source-location';
 import { kindDisplayName } from './card-utils';
 import type { CardBodyProps } from './types';
 import { keyOf } from '../components/shortcut-keys';
+import { nextMenuIndex, typeaheadIndex } from '../components/Menu';
 
 /* ------------------------------------------------------------------------------------------------
  * Action menu (DESIGN_SYSTEM §6.21, CD-M6, CV-m1)
@@ -177,22 +178,17 @@ export function ActionMenu({ open, anchor, label, entries, onClose, placement = 
     event.stopPropagation();
     const rows = menuItems(menuRef.current);
     const index = rows.indexOf(document.activeElement as HTMLButtonElement);
-    const focusRow = (next: number) => rows[(next + rows.length) % rows.length]?.focus({ preventScroll: false });
-    switch (event.key) {
-      case 'ArrowDown': event.preventDefault(); focusRow(index < 0 ? 0 : index + 1); return;
-      case 'ArrowUp': event.preventDefault(); focusRow(index < 0 ? rows.length - 1 : index - 1); return;
-      case 'Home': event.preventDefault(); focusRow(0); return;
-      case 'End': event.preventDefault(); focusRow(rows.length - 1); return;
-      case 'Escape': event.preventDefault(); close('escape', true); return;
-      // Focus goes back to the trigger first; the browser's own Tab then moves on from there.
-      case 'Tab': close('tab', true); return;
-      default:
-        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.trim()) {
-          const key = event.key.toLocaleLowerCase();
-          const order = [...rows.slice(index + 1), ...rows.slice(0, index + 1)];
-          const match = order.find(row => (row.dataset.label ?? row.textContent ?? '').trim().toLocaleLowerCase().startsWith(key));
-          if (match) { event.preventDefault(); match.focus(); }
-        }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      rows[nextMenuIndex(event.key, index, rows.length)]?.focus({ preventScroll: false });
+      return;
+    }
+    if (event.key === 'Escape') { event.preventDefault(); close('escape', true); return; }
+    // Focus goes back to the trigger first; the browser's own Tab then moves on from there.
+    if (event.key === 'Tab') { close('tab', true); return; }
+    if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const next = typeaheadIndex(rows.map(row => (row.dataset.label ?? row.textContent ?? '').trim()), event.key, index);
+      if (next >= 0) { event.preventDefault(); rows[next].focus(); }
     }
   }
 

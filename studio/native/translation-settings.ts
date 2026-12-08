@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { translationBaseUrlError, type TranslationSettings } from '../src/english-translation';
+import { readJsonObject, writeJsonAtomic } from './json-store';
 
 /**
  * The desktop translation key lives in the profile folder, encrypted with the
@@ -46,12 +47,8 @@ function storedFile(directory: string): string {
 /** Saved values. A missing, unreadable, or unfamiliar file is treated as empty. */
 export function readStoredTranslationSettings(directory: string, cipher: TranslationCipher): StoredTranslationSettings {
   if (!directory) return { ...EMPTY };
-  let parsed: unknown;
-  try { parsed = JSON.parse(fs.readFileSync(storedFile(directory), 'utf8')); }
-  catch { return { ...EMPTY }; }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...EMPTY };
-  const record = parsed as { version?: unknown; apiKey?: unknown; baseUrl?: unknown; model?: unknown };
-  if (record.version !== 1) return { ...EMPTY };
+  const record = readJsonObject(storedFile(directory));
+  if (!record || record.version !== 1) return { ...EMPTY };
   const baseUrl = typeof record.baseUrl === 'string' ? record.baseUrl.trim().slice(0, URL_LIMIT) : '';
   const model = typeof record.model === 'string' ? record.model.trim().slice(0, MODEL_LIMIT) : '';
   if (typeof record.apiKey !== 'string' || !record.apiKey) return { ...EMPTY, baseUrl, model };
@@ -130,17 +127,8 @@ export function writeTranslationSettings(directory: string, cipher: TranslationC
   const body: { version: 1; apiKey: string; baseUrl?: string; model?: string } = { version: 1, apiKey: protectedKey };
   if (baseUrl) body.baseUrl = baseUrl;
   if (model) body.model = model;
-  const target = storedFile(directory);
-  const temporary = `${target}.${process.pid}.tmp`;
-  try {
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(temporary, JSON.stringify(body), { mode: 0o600 });
-    fs.renameSync(temporary, target);
-    try { fs.chmodSync(target, 0o600); } catch { /* Windows may ignore the mode. The file still stays in the profile folder. */ }
-  } catch {
-    try { fs.rmSync(temporary, { force: true }); } catch { /* The temporary file is already gone. */ }
-    return { ok: false, error: '没有把密钥保存到这台电脑。' };
-  }
+  try { writeJsonAtomic(storedFile(directory), body, { mode: 0o600 }); }
+  catch { return { ok: false, error: '没有把密钥保存到这台电脑。' }; }
   return { ok: true, status: describeTranslationSettings(readStoredTranslationSettings(directory, cipher), false) };
 }
 

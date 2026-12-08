@@ -4,7 +4,7 @@ import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/s
 import { EditorView, drawSelection, keymap, placeholder as placeholderExtension } from '@codemirror/view';
 import type { ViewUpdate } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, redo } from '@codemirror/commands';
-import { DRAFT_MAX_LENGTH, DRAFT_SCROLL_PADDING_BOTTOM } from './limits';
+import { DRAFT_MAX_LENGTH, DRAFT_SCROLL_PADDING_BOTTOM, minimalChange } from './limits';
 import type { DraftEditorProps } from './DraftEditor';
 import { DraftEditorFallback } from './stand-in';
 import { attachTextareaAdapter } from './handle';
@@ -16,16 +16,6 @@ import { draftSessionState, rememberDraftSession } from './session';
 
 /** Marks transactions that only mirror the stored body into the editor, so they are not echoed back as edits. */
 const externalSync = Annotation.define<boolean>();
-
-/** Smallest single change that turns `before` into `after` (keeps the caret and the undo history meaningful). */
-function minimalChange(before: string, after: string) {
-  let start = 0;
-  const limit = Math.min(before.length, after.length);
-  while (start < limit && before.charCodeAt(start) === after.charCodeAt(start)) start++;
-  let endBefore = before.length, endAfter = after.length;
-  while (endBefore > start && endAfter > start && before.charCodeAt(endBefore - 1) === after.charCodeAt(endAfter - 1)) { endBefore--; endAfter--; }
-  return { from: start, to: endBefore, insert: after.slice(start, endAfter) };
-}
 
 /**
  * The draft body editor: CodeMirror 6 over the raw Markdown string (C11, K1, K9-14). Reference links render as

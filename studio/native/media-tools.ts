@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readJsonObject, writeJsonAtomic } from './json-store';
 
 /**
  * Where this computer keeps Python, FFmpeg and the speech model.
@@ -38,18 +39,11 @@ function textField(value: unknown): string | null {
 /** Saved overrides. A missing or unfamiliar file means “use the default on this computer”. */
 export function readMediaTools(directory: string): MediaToolSettings {
   if (!directory) return { ...EMPTY };
-  let parsed: unknown;
-  try { parsed = JSON.parse(fs.readFileSync(storedFile(directory), 'utf8')); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ...EMPTY };
-    return { ...EMPTY };
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ...EMPTY };
-  const raw = parsed as { version?: unknown };
-  if (raw.version !== 1) return { ...EMPTY };
+  const parsed = readJsonObject(storedFile(directory));
+  if (!parsed || parsed.version !== 1) return { ...EMPTY };
   const settings = { ...EMPTY };
   for (const key of KEYS) {
-    const value = textField((parsed as Record<string, unknown>)[key]);
+    const value = textField(parsed[key]);
     if (value) settings[key] = value;
   }
   return settings;
@@ -76,15 +70,8 @@ export function writeMediaTools(directory: string, input: unknown): { ok: true; 
     catch { return { ok: false, error: '没有把本机工具保存到这台电脑。' }; }
     return { ok: true, settings: { ...EMPTY } };
   }
-  const temporary = `${target}.${process.pid}.tmp`;
-  try {
-    fs.mkdirSync(directory, { recursive: true });
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, ...parsed.settings }));
-    fs.renameSync(temporary, target);
-  } catch {
-    try { fs.rmSync(temporary, { force: true }); } catch { /* The temporary file is already gone. */ }
-    return { ok: false, error: '没有把本机工具保存到这台电脑。' };
-  }
+  try { writeJsonAtomic(target, { version: 1, ...parsed.settings }); }
+  catch { return { ok: false, error: '没有把本机工具保存到这台电脑。' }; }
   return { ok: true, settings: parsed.settings };
 }
 

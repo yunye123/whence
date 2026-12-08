@@ -156,6 +156,3 @@ export function DraftCardActions({ data, board, activate, openCard }: CardBodyPr
     </button>
   );
 }
-
-/** Compatibility export; manuscript versions are expressed by the header metadata only. */
-export function draftSheets(_data: Pick<CardBodyProps['data'], 'draftVersions'>) { return 0; }
