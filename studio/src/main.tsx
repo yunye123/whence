@@ -17,3 +17,4 @@ class ErrorBoundary extends React.Component<{children: React.ReactNode}, {messag
   render() { return this.state.message ? <CrashScreen message={this.state.message}/> : this.props.children; }
 }
 createRoot(document.getElementById('root')!).render(<ErrorBoundary><App /></ErrorBoundary>);
+void import('./styles/fonts-extended.css');

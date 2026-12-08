@@ -3,12 +3,10 @@
 /* ---------- 2. 语义层 semantic（随主题变，一处定义） ---------- */
 :root {
   /* 2.1 表面（亮度递增 = 层级） */
-  --bg-sidebar:   var(--bg-shell);
   --bg-canvas:    light-dark(var(--p-desk-desk-light), var(--p-desk-desk-dark));
   --bg-surface:   light-dark(var(--p-paper-25),  var(--p-night-mount));   /* 台纸：材料卡、摘录、面板 */
   --bg-paper:     light-dark(var(--p-paper-0),   var(--p-night-fair));    /* 誊清纸：文稿、阅读页、写作页 */
   --bg-elevated:  light-dark(var(--p-paper-0),   var(--p-night-raised));  /* 工具条、导航、菜单、提示条、操作条 */
-  --bg-contextbar:light-dark(var(--p-paper-0),   var(--p-night-bar));     /* 选区浮动操作条：浅色是白色浮层，暗光是更亮的一块 */
   --bg-sunken:    light-dark(rgb(38 38 38 / .055), rgb(0 0 0 / .22));      /* 输入框、分组托盘 */
   --bg-hover:     light-dark(rgb(38 38 38 / .06), rgb(255 255 255 / .06));
   --bg-pressed:   light-dark(rgb(38 38 38 / .10), rgb(255 255 255 / .10));
@@ -33,21 +31,12 @@
   --border-inner-hi: light-dark(rgb(255 255 255 / .8), rgb(255 255 255 / .05)); /* 浮层 1px 内高光 */
 
   /* 2.4 画布 */
-  --canvas-grid-major: light-dark(var(--p-paper-300), var(--p-night-grid));    /* 96px 十字 */
-  --canvas-grid-minor: light-dark(var(--p-paper-350), var(--p-night-grid-2));  /* 24px 小点 */
   --canvas-edge:       var(--edge-ink); /* 我画的关系：铅笔线（对画布 ≥3:1） */
   --canvas-edge-dim:   .3;                                                     /* 选中时无关连线的不透明度 */
-  --canvas-lamp:       light-dark(transparent, rgb(255 240 214 / .085));      /* 暗光台灯光池（屏幕空间） */
-  --canvas-vignette:   light-dark(transparent, rgb(0 0 0 / .34));              /* 暗光四角 */
 
-  /* 2.5 角色色（8 类语义，各带 fg / bg / line） */
+  /* 2.5 角色色 */
   --source-fg:    light-dark(var(--p-cyan-700), var(--p-cyan-300));  /* 纸上的出处字、时间码 */
   --source-solid: light-dark(var(--p-cyan-700), var(--p-cyan-500));  /* 实心出处签 */
-  --source-solid-hover: color-mix(in srgb, var(--source-solid) 88%, black);  /* 悬停变深（签上字 ≥5.9:1） */
-  --source-solid-press: color-mix(in srgb, var(--source-solid) 78%, black);
-  --source-on:    var(--p-cyan-on);                                  /* 签上的字 */
-  --source-line:  light-dark(var(--p-cyan-600), var(--p-cyan-400));  /* 线绳、边码刻痕、孔眼 */
-  --source-wash:  light-dark(var(--p-cyan-100), var(--p-cyan-900));  /* 已摘录原文的淡染 */
   --brand-dot:    light-dark(var(--p-zhu-700), var(--p-zhu-400));    /* 标志「原点」的朱点（§9），只给 MarkIcon 用 */
 
   --quote-bg:     var(--paper-plain);
@@ -75,10 +64,7 @@
   --focus-gap:    var(--bg-canvas);
 
   --light-fg:     light-dark(var(--p-light-700), var(--p-light-300));  /* 当前句、播放头、光标 */
-  --light-wash:   light-dark(var(--p-light-wash-l), rgb(255 255 255 / .055)); /* 当前句底：暗光是中性提亮，不是褐色 */
   --trace-walk:   light-dark(var(--p-light-600), var(--p-light-150));  /* 溯光：光走过的线绳本身提亮 */
-  --trace-head:   light-dark(var(--p-light-800), var(--p-light-50));   /* 溯光：流动的亮段与光点 */
-  --trace-lift:   light-dark(var(--p-light-wash-l), rgb(255 255 255 / .08)); /* 溯光起点：被引原文提亮（浅色是暖光，与当前句底同色；暗光中性白），CANVAS-10 */
 
   --status-danger-fg:  var(--fg-1);
   --status-danger-bg:  var(--bg-sunken);

@@ -1,14 +1,9 @@
 /* 本地打包字体（OFL-1.1，scripts/copy-fonts.mjs 生成 ../assets/fonts）。禁止远程字体。
-   @font-face 只是声明：浏览器只下载实际用到的字体族与 unicode-range 切片。 */
+   首屏只保留界面与西文/常用字核心声明；正文与冷字集大表由 main.tsx 异步加载 fonts-extended.css。 */
 @import '../assets/fonts/inter/opsz.css';
-@import '../assets/fonts/noto-sans-sc/wght.css';
 @import '../assets/fonts/noto-sans-sc-ui/ui.css';
-@import '../assets/fonts/noto-serif-sc/wght.css';
-@import '../assets/fonts/lxgw-wenkai-screen/result.css';
 @import '../assets/fonts/lxgw-wenkai-screen-ui/ui.css';
 @import '../assets/fonts/ibm-plex-mono/latin.css';
-@import '../assets/fonts/noto-sans-sc-body/body.css';
-@import '../assets/fonts/noto-serif-sc-body/body.css';
 
 /* 中文语境的引号、破折号、省略号交给思源黑体（只接管 6 个码位，避免落到 Inter 的西文字形） */
 @font-face {

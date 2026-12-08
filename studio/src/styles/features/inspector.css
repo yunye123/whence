@@ -146,3 +146,9 @@
   .inspector-title-field--header:hover:not(:read-only):not(:focus) { background: var(--bg-hover); }
   .inspector-title-field--article { font: var(--fw-semibold) 23px/32px var(--font-ui); text-wrap: balance; }
 }
+
+/* --- merged from features/inspector-writing-title.css --- */
+/* W1-E: features/inspector.css; original cascade position retained by styles/index.css. */
+@layer features {
+  .inspector-title-field--paper { font: var(--type-card-draft-title); color: var(--draft-fg); text-wrap: balance; }
+}

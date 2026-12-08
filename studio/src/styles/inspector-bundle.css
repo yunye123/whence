@@ -1,0 +1,12 @@
+/* 详情面板样式分包：随 InspectorPanel 懒加载并在首屏空闲时预热，不阻塞画布首屏绘制。 */
+@import url('./features/inspector.css');
+@import url('./features/inspector-fields.css');
+@import url('./features/inspector-video-frame.css');
+@import url('./features/inspector-reading-frame.css');
+@import url('./features/inspector-writing-frame.css');
+@import url('./features/inspector-chrome.css');
+@import url('./features/inspector-video.css');
+@import url('./features/inspector-reading.css');
+@import url('./features/inspector-writing.css');
+@import url('./features/inspector-script.css');
+@import url('./features/inspector-script-tail.css');

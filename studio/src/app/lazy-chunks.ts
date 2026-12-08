@@ -6,21 +6,24 @@ import { loadedDraftEditor, preloadDraftEditor } from '../inspector/draft-editor
 
 // CORE-31: the first-run welcome, the dialogs, the outline and the search are separate chunks, fetched while the browser
 // is idle; once fetched they open without a Suspense round (lazySurface). Moved out of App.tsx unchanged (CORE-32).
-const welcomeSurface=lazySurface(()=>import('../shell/Welcome'));
-const importSurface=lazySurface(()=>import('../dialogs/ImportDialog'));
-const videoImportsSurface=lazySurface(()=>import('../dialogs/VideoImportsDialog'));
-const exportSurface=lazySurface(()=>import('../dialogs/ExportDialog'));
-const helpSurface=lazySurface(()=>import('../dialogs/HelpDialog'));
-const newBoardSurface=lazySurface(()=>import('../dialogs/NewBoardDialog'));
-const searchSurface=lazySurface(()=>import('../dialogs/SearchDialog'));
-const outlineSurface=lazySurface(()=>import('../shell/OutlineView'));
+const welcomeSurface = lazySurface(async () => { const [m] = await Promise.all([import('../shell/Welcome'), import('../styles/features/welcome.css')] as const); return m; });
+const importSurface = lazySurface(() => import('../dialogs/ImportDialog'));
+const videoImportsSurface = lazySurface(() => import('../dialogs/VideoImportsDialog'));
+const exportSurface = lazySurface(async () => { const [m] = await Promise.all([import('../dialogs/ExportDialog'), import('../styles/features/export-dialog.css')] as const); return m; });
+const helpSurface = lazySurface(() => import('../dialogs/HelpDialog'));
+const newBoardSurface = lazySurface(() => import('../dialogs/NewBoardDialog'));
+const searchSurface = lazySurface(() => import('../dialogs/SearchDialog'));
+const outlineSurface = lazySurface(async () => { const [m] = await Promise.all([import('../shell/OutlineView'), import('../styles/features/outline.css')] as const); return m; });
 const recoverySurface=lazySurface(()=>import('../DirectoryRecoveryDialog'));
 const translationSettingsSurface=lazySurface(()=>import('../dialogs/TranslationSettingsDialog'));
 const mediaToolsSurface=lazySurface(()=>import('../dialogs/MediaToolsDialog'));
 export const Welcome=welcomeSurface.Surface,ImportDialog=importSurface.Surface,VideoImportsDialog=videoImportsSurface.Surface,ExportDialog=exportSurface.Surface,HelpDialog=helpSurface.Surface;
 export const NewBoardDialog=newBoardSurface.Surface,SearchDialog=searchSurface.Surface,OutlineView=outlineSurface.Surface,DirectoryRecoveryDialog=recoverySurface.Surface,TranslationSettingsDialog=translationSettingsSurface.Surface,MediaToolsDialog=mediaToolsSurface.Surface;
 // The search palette's own module (WorkspaceSearch) is lazy inside SearchDialog: fetching it early saves the network wait.
-const preloadChunks=()=>Promise.all([welcomeSurface,importSurface,videoImportsSurface,exportSurface,helpSurface,newBoardSurface,searchSurface,outlineSurface,recoverySurface,translationSettingsSurface,mediaToolsSurface].map(surface=>surface.preload() as Promise<unknown>).concat(import('../WorkspaceSearch')));
+const preloadChunks = async () => {
+  await Promise.all([searchSurface.preload(), import('../WorkspaceSearch'), importSurface.preload(), outlineSurface.preload()]);
+  await Promise.all([welcomeSurface, videoImportsSurface, exportSurface, helpSurface, newBoardSurface, recoverySurface, translationSettingsSurface, mediaToolsSurface].map(surface => surface.preload()));
+};
 
 /** CORE-11: fetch the panel module while the browser is idle after the first screen, so opening a source never waits on it. */
 export function useIdlePreload(workspaceReady:boolean) {
@@ -38,7 +41,10 @@ export function useIdlePreload(workspaceReady:boolean) {
  * draft some other way starts it too (InspectorPanel, focusSource, a new draft), so the panel rarely waits for it.
  */
 export function useDraftEditorWarmup({board,boardRef,selectedIds}:{board:Board|null;boardRef:RefObject<Board|null>;selectedIds:string[]}) {
-  const selectsDraft=!!board&&selectedIds.some(id=>board.nodes.find(node=>node.id===id)?.data.kind==='draft');
+  const selectsDraft = !!board && selectedIds.length > 0 && (() => {
+    const picked = new Set(selectedIds);
+    return board.nodes.some(node => node.data.kind === 'draft' && picked.has(node.id));
+  })();
   useEffect(()=>{if(selectsDraft)void preloadDraftEditor().catch(()=>{});},[selectsDraft]);
   useEffect(()=>{
     const warm=(event:Event)=>{

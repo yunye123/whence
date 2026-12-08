@@ -1,0 +1,415 @@
+/* Consolidated card LOD styles (near/simple tiers, exact cascade order) */
+
+/* --- features/lod/base.css --- */
+/* LOD 三档（DESIGN_SYSTEM §6.16、§0 规则 3–4、K7、K9-7、C14）
+   - 档位只来自枚举 data-lod="full|simple|far"；--z-tier（向下量化到 0.05，只在档位切换与移动结束时写入）
+     是字号与剪影补偿的唯一来源，--z 只给描边类绘制属性。两者由 src/canvas/lod.ts 写在 .react-flow 根上。
+   - 补偿用 CSS zoom（1 / --z-tier，或按名义字号折算）：被补偿的元素内部按“屏幕像素”书写，13px 就是
+     屏幕上的 13px。zoom 只在档位或 --z-tier 变化时改变，平移缩放的每一帧不重排。
+   - 行数一律按可用高度取整：可用高度来自 size 容器（cqh），行高用 1lh，最后一行省略号，绝不露半行。
+   - 简化档只在外框锁定后（[data-lod-frame]，见 useLodFrame）重排内容，卡片外框尺寸不变（K9-7）。
+   - 概览档的剪影画在 .field-card__overview；纸面、选中墨线、纸叠留在 .field-card 根上（C14）。 */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+
+  /* ===================================================================
+     0. 画布：网格在 0.6 以下淡出，概览档不画网格
+     =================================================================== */
+  .react-flow .react-flow__background {
+    transition: opacity var(--dur-base) var(--ease-out), visibility 0s;
+  }
+  .react-flow[data-grid-off] .react-flow__background {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity var(--dur-base) var(--ease-out), visibility 0s linear var(--dur-base);
+  }
+
+  /* ===================================================================
+     1. 平移缩放进行中（.flow-container.is-moving）：纸卡环境影收起，只留发丝；档位淡入暂停
+     =================================================================== */
+  /* Direct painting override: no inherited per-frame variables; even selected/lit/tray roots retain one edge. */
+  .flow-container.is-moving .react-flow__node > .field-card[data-stationery]::before {
+    box-shadow: 0 0 0 1px var(--paper-edge);
+    transition: none;
+  }
+  .flow-container.is-moving .react-flow__node > .field-card[data-stationery] { transform: none; box-shadow: none; }
+  .flow-container.is-moving .field-card[data-stationery] :where(*),
+  .flow-container.is-moving .field-card[data-stationery] :where(*)::before,
+  .flow-container.is-moving .field-card[data-stationery] :where(*)::after { box-shadow: none; }
+}
+
+/* --- features/cards/image-lod-01.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+  .flow-container.is-moving .react-flow__node > .field-card--image { box-shadow: none; transition: none; }
+}
+
+/* --- features/lod/base-lod-01.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+  .flow-container.is-moving .field-card__overview { animation: none; }
+
+  /* ===================================================================
+     2. 简化档（0.5–0.86）：悬停控件停用（由操作条提供），去环境层，小字按 --z-tier 补偿
+     =================================================================== */
+  .field-card:is([data-lod="simple"], [data-lod="far"]) { --lod-k: calc(1 / var(--z-tier)); }
+  .field-card:is([data-lod="simple"], [data-lod="far"]):not(.is-editing) .field-card__actions,   /* 原地编辑笔记时“完成”仍在 */
+  .field-card[data-lod="simple"] .field-card__image-expand,
+  .field-card[data-lod="simple"] .field-card__import-actions { display: none; }
+  .field-card[data-lod="simple"].is-editing .field-card__actions { zoom: var(--lod-k); }
+
+  .field-card[data-lod="simple"] {
+    --card-ambient: inset 0 1px 0 var(--paper-top-hi);
+  }
+}
+
+/* --- features/cards/image-lod-02.css --- */
+/* W3-E: simple tier keeps raw photo geometry, hides caption and print number. */
+@layer features {
+  .field-card--image[data-stationery][data-lod="simple"] .field-card__header { visibility: hidden; opacity: 0; }
+  .field-card--image[data-stationery][data-lod="simple"]::before { box-shadow: none; }
+}
+
+/* --- features/lod/base-lod-02.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+
+  /* 不占版面的部件：随档位补偿（连接点、尺寸手柄的命中区在屏幕上仍 ≥ 24） */
+  .field-card[data-lod="simple"] > .field-card__handle,
+  .field-card[data-lod="simple"] .field-card__resize-handle,
+  .field-card[data-lod="simple"] .field-card__play,
+  .field-card[data-lod="simple"] .field-card__duration,
+  .field-card[data-lod="simple"] .field-card__live,
+  .field-card[data-lod="simple"] .field-card__media-cta,
+  .field-card[data-lod="simple"] .field-card__media-placeholder,
+  .field-card[data-lod="simple"] .field-card__problem,
+  .field-card--frame[data-lod="simple"] .field-card__header,
+  .field-card--image[data-lod="simple"] .field-card__header h3:not(.sr-only) { zoom: var(--lod-k); }
+  .field-card[data-lod="simple"] .field-card__resize-handle { --resize-k: var(--z-tier); }
+  /* 卡内播放控件整层补偿（播放钮、位置线、时间一起放大，相对位置与完整档相同）；里面的播放钮不再单独补偿 */
+  .field-card[data-lod="simple"] .field-card__player { zoom: var(--lod-k); }
+  .field-card[data-lod="simple"] .field-card__player .field-card__play { zoom: 1; }
+}
+
+/* --- features/cards/frame-lod-01.css --- */
+/* W3-E: simple label compensation is discrete; fixed node geometry. */
+@layer features {
+  .field-card--frame[data-stationery][data-lod="simple"] .field-card__header { zoom: var(--lod-k); }
+}
+
+/* --- features/lod/base-lod-03.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {                                      /* 概览档的标签另画，托盘上沿完整 */
+  .field-card[data-lod="simple"] :is(.field-card__rail, .field-card__length-rail) > .react-flow__handle-right {
+    zoom: var(--lod-k);
+    right: calc(-1 * var(--card-pad-x) * var(--z-tier));
+  }
+  .field-card[data-lod="simple"] .field-card__media-placeholder span { display: none; }
+
+  /* --- 外框已锁定：在不变的外框里重排；纵向只露整行 --- */
+  .field-card[data-lod="simple"][data-lod-frame] > .field-card__surface { overflow: visible clip; }
+
+  /* 标题：屏幕 ≥ 13px（= max(名义字号, 13px / --z-tier)），最多两行 */
+  .field-card[data-lod="simple"][data-lod-frame] {
+    --lod-title: max(1, calc(14 / 16 / var(--z-tier)));
+  }
+}
+
+/* --- features/cards/draft-lod-01.css --- */
+@layer features {
+  .field-card--draft[data-lod="simple"][data-lod-frame] { --lod-title: max(1, calc(13 / 23 / var(--z-tier))); }
+  .field-card--draft[data-lod="simple"] .field-card__draft-rule { border-top-width: calc(2px / var(--z-tier)); border-bottom-width: calc(1px / var(--z-tier)); }
+}
+
+/* --- features/lod/base-lod-04.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+  .field-card[data-lod="simple"][data-lod-frame]:not(.field-card--frame, .field-card--image) .field-card__header { padding-right: var(--card-pad-x); }
+  .field-card[data-lod="simple"][data-lod-frame]:not(.field-card--frame, .field-card--image) .field-card__header h3:not(.sr-only) {
+    zoom: var(--lod-title);
+    line-height: 1.32;
+  }
+
+  /* 一行状态：屏幕 12px，左缘与标题对齐。右侧状态（“约 1600 字”“逐字稿 23 句”）优先：
+     左侧来源放不下完整一段时整段换到第二行并被裁掉，不出现被硬切的半个词。
+     （row-reverse + order 让状态排在第一位、视觉上仍在右侧；第二行起点 ≥ 46，被 40 的上限裁掉） */
+  .field-card[data-lod="simple"][data-lod-frame] .field-card__footer {
+    flex: none;
+    zoom: var(--lod-k);
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-content: flex-start;
+    row-gap: 24px;
+    max-height: 40px;
+    padding: 6px calc(var(--card-pad-x) * var(--z-tier)) 10px;
+    overflow: clip;
+    overflow-clip-margin: 4px;
+  }
+  .field-card[data-lod="simple"][data-lod-frame] .field-card__footer > .field-card__meta-state { order: -1; margin-left: 0; }
+  .field-card[data-lod="simple"][data-lod-frame] .field-card__footer > .field-card__meta-source { flex: none; max-width: 100%; margin-right: auto; }  /* 只有来源时仍靠左 */
+  /* 没有状态可说的卡（摘录平常没有元信息行）不留空行 */
+  .field-card[data-lod="simple"][data-lod-frame] .field-card__footer:empty { display: none; }
+  .field-card[data-lod="simple"][data-lod-frame] .field-card__draft-meta { zoom: var(--lod-k); }
+
+  /* 视频与带图链接：媒体让出高度（裁切，不变形），标题与状态不让 */
+  .field-card[data-lod="simple"][data-lod-frame] :is(.field-card__video, .field-card__link-poster) { flex: 0 1 auto; min-height: 0; }
+  .field-card[data-lod="simple"][data-lod-frame] .field-card__link-content {
+    zoom: var(--lod-k);
+    padding-inline: calc(var(--card-pad-x) * var(--z-tier));
+  }
+}
+
+/* --- features/cards/folder-lod-01.css --- */
+/* W3-B: simple links keep the same box; only excerpted paragraphs remain. */
+@layer features {
+  :where(.react-flow[data-lod="simple"]) .field-card--link[data-lod="simple"][data-lod-frame] .field-card__footer,
+  :where(.react-flow[data-lod="simple"]) .field-card--link[data-lod="simple"][data-lod-frame] .field-card__link-content { display: none; }
+  :where(.react-flow[data-lod="simple"]) .field-card--link[data-lod="simple"][data-lod-frame] .field-card__link-poster { max-height: 90px; }
+}
+
+/* --- features/cards/quote-lod-01.css --- */
+/* Index simple tier: unchanged outer geometry, 24px screen stamp and complete source lines. */
+@layer features {
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__head,
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__surface > .field-card__header {
+    zoom: var(--lod-k);
+    height: max(calc(38px * var(--z-tier)), 26px);
+    padding: 0 calc(var(--card-pad-x) * var(--z-tier));
+    gap: 8px;
+    border-bottom-width: 1px;
+  }
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__head > .field-card__header { flex: 1 1 0; min-width: 0; }
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__citation { zoom: 1; }
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__quote-source { font-size: var(--fs-xs); }
+  .field-card--quote[data-lod="simple"][data-lod-frame] > .react-flow__handle-left,
+  .field-card--quote[data-lod="simple"][data-lod-frame] > .react-flow__handle-right { top: max(calc(19px * var(--z-tier)), 13px); }
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__quote-content {
+    --mine-space: 0px;
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    height: auto;
+    overflow: hidden;
+    zoom: 1;
+    padding: 0 var(--card-pad-x);
+  }
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__quote-text {
+    font-size: 16px;
+    line-height: 26px;
+    max-height: none;
+    overflow: hidden;
+    white-space: pre-wrap;
+  }
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__quote-note { display: none; }
+  /* The inert dashed stamp carries the gone-source state in this tier. Keep the footer DOM,
+     but let a minimum-size frame reserve its remaining height for a whole original line. */
+  .field-card--quote[data-lod="simple"][data-lod-frame] .field-card__footer { display: none; }
+}
+
+/* --- features/cards/note-lod-01.css --- */
+/* Note simple tier: title on one row, complete WenKai lines in the held outer frame. */
+@layer features {
+  .field-card--note:not(.field-card--article)[data-lod="simple"][data-lod-frame][data-has-title] .field-card__header {
+    zoom: 1;
+    padding: 10px var(--card-pad-x) 0;
+  }
+  /* The whole header is compensated; undo the common title's second zoom. */
+  .field-card--note:not(.field-card--article)[data-stationery="note"][data-lod="simple"][data-lod-frame] .field-card__header h3:not(.sr-only) { font-size: 16px; line-height: 24px; zoom: 1; }
+  /* Enlarging the preview inside a size container reported no height, so the card went blank. */
+  .field-card--note:not(.field-card--article)[data-lod="simple"][data-lod-frame] .field-card__note-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+    zoom: 1;
+    padding: 8px var(--card-pad-x) 12px;
+  }
+  .field-card--note:not(.field-card--article)[data-lod="simple"][data-lod-frame][data-has-title] .field-card__note-content { padding-top: 6px; }
+  .field-card--note[data-lod="simple"][data-lod-frame] .field-card__note-preview { max-height: none; overflow: hidden; line-height: 22px; white-space: pre-wrap; }
+  .field-card--note:not(.field-card--article)[data-has-cover][data-lod="simple"][data-lod-frame][data-has-title] .field-card__header { zoom: 1; padding: 36px 12px 10px; }
+}
+
+/* --- features/cards/folder-lod-02.css --- */
+/* W3-B: simple folders compensate short labels, never the continuous viewport. */
+@layer features {
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] { --folder-tab-h: calc(24px * var(--lod-k, 1)); --folder-tab-w: min(calc(var(--folder-tab-base) * var(--lod-k, 1)), 100%); }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-tab { font-size: calc(12px * var(--lod-k, 1)); }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__header h3 { font-size: max(var(--fs-xs), calc(13px / var(--z-tier, 1))); line-height: 1.5; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__footer,
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-gap,
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-paragraph:not([data-has-excerpt]):not(:first-of-type) { display: none; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__article { padding-inline: 14px; overflow: hidden; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-paragraph::before { content: none; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-paragraph { font-size: max(var(--fs-xs), calc(12px / var(--z-tier, 1))); line-height: 1.5; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-paragraph { -webkit-line-clamp: 2; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame] .field-card__folder-paragraphs { height: 100%; }
+  :where(.react-flow[data-lod="simple"]) .field-card[data-stationery="folder"][data-lod="simple"][data-lod-frame]:is(.is-in-tray, .is-in-tray > *) { --folder-tab-h: 0px; }
+}
+
+/* --- features/cards/draft-lod-02.css --- */
+@layer features {
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-content { flex: 1 1 0; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-frame { flex: 1; overflow: hidden; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-frame::after { border-width: calc(1px / var(--z-tier)); border-top: 0; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-preview { max-height: none; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-meta { display: none; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-preview { padding-top: 4px; padding-bottom: 8px; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-paragraph { display: none; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-paragraph.is-first-prose { display: block; border: 0; padding: 0; margin: 0; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .is-first-prose > p { zoom: max(1, calc(12 / 16 / var(--z-tier))); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 2lh; overflow: hidden; text-align: left; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] :is(.field-card__draft-pn, .field-card__draft-cite, .field-card__draft-preview > .field-card__draft-more) { display: none; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-references { zoom: var(--lod-k); flex: none; padding: 0 8px 4px 12px; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-references > h4 { display: none; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-preview > .is-placeholder { zoom: var(--lod-k); display: block; white-space: nowrap; text-overflow: ellipsis; line-height: 16px; max-height: 16px; overflow: hidden; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__draft-references .field-card__draft-more::before { content: ''; position: absolute; inset: -2px 0; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__footnote-n { position: static; flex: none; width: 10px; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__footnote-btn { gap: 5px; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__footnote-where { font-size: 0; gap: 0; }
+  .field-card--draft[data-lod="simple"][data-lod-frame] .field-card__eyelet { left: -12px; }
+}
+
+/* --- features/lod/far.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+
+  /* ===================================================================
+     3. 概览档（< 0.5）：纸面只留 1px 发丝（屏幕），文稿保留纸叠；内容换成剪影
+     =================================================================== */
+  /* K7：详情层隐藏但保留尺寸与测量 */
+  .field-card.is-overview > .field-card__surface { visibility: hidden; pointer-events: none; }
+  .field-card.is-overview > .field-card__handle { visibility: hidden; pointer-events: none; }
+
+  .field-card[data-lod="far"] {
+    --card-edge: 0 0 0 calc(1px / var(--z-tier)) var(--border-strong);
+    --card-ambient-rest: 0 0 transparent;
+    --card-ambient-lift: 0 0 transparent;
+    --card-ambient: 0 0 transparent;
+  }
+  .field-card[data-lod="far"].is-selected { --card-edge: 0 0 0 calc(var(--selection-width) / var(--z)) var(--selection-ring); }
+  .field-card[data-lod="far"].is-failed:not(.is-selected) { --card-edge: 0 0 0 calc(1px / var(--z-tier)) var(--status-danger-border); }
+}
+
+/* --- features/cards/note-lod-02.css --- */
+/* Note overview inherits the common root's paper edge and selection; no inset shadow. */
+@layer features { .field-card--note:not(.field-card--article)[data-lod="far"] { --card-radius: var(--radius-note); } }
+
+/* --- features/cards/folder-lod-03.css --- */
+/* W3-B: far folders keep the jacket and tab on the root, without a paper stack. */
+@layer features {
+  .field-card[data-stationery="folder"][data-lod="far"] { --card-extra: none; }
+  .field-card[data-stationery="folder"][data-lod="far"]:is(.is-in-tray, .is-in-tray > *) { --folder-tab-h: 0px; }
+}
+
+/* --- features/cards/draft-lod-03.css --- */
+@layer features {
+  .field-card--draft[data-lod="far"] { --card-extra: none; }
+}
+
+/* --- features/cards/folder-lod-04.css --- */
+/* W3-B: links retain a complete paper edge at every tier, with no rod-notch mask. */
+@layer features {
+  .field-card--link[data-lod]::before { mask-image: none; }
+}
+
+/* --- features/cards/image-lod-03.css --- */
+/* W3-E: far photo is only the picture, no paper mount or caption. */
+@layer features {
+  .field-card--image[data-stationery][data-lod="far"]::before { box-shadow: none; }
+  .field-card--image[data-stationery][data-lod="far"] .field-card__header { visibility: hidden; opacity: 0; }
+}
+
+/* --- features/cards/frame-lod-02.css --- */
+/* W3-E: far lighttable keeps jacket/white-wall silhouette and an ink selected ring. */
+@layer features {
+  .field-card--frame[data-stationery][data-lod="far"] { --card-ambient: 0 0 transparent; }
+  .field-card--frame[data-stationery][data-lod="far"].is-selected { --card-edge: 0 0 transparent; }
+}
+
+/* --- features/lod/far-lod-01.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+
+  /* 剪影层：盖住纸面区域；zoom 让里面的长度都是屏幕像素，size 容器让行数按可用高度取整 */
+  .field-card .field-card__overview {
+    position: absolute;
+    inset: 0 calc(var(--card-inset-right) * var(--z-tier)) calc(var(--card-inset-bottom) * var(--z-tier)) calc(var(--card-inset-left) * var(--z-tier));
+    z-index: 1;
+    display: block;
+    /* Growing this layer past the card clips the preview away and leaves a blank sheet. */
+    zoom: 1;
+    container-type: size;
+    overflow: hidden;
+    border-radius: calc(var(--card-radius) * var(--z-tier));
+    background: none;
+    color: var(--fg-1);
+    cursor: grab;
+    animation: field-lod-in var(--dur-fast) var(--ease-out);
+  }
+  .field-card .field-card__overview:active { cursor: grabbing; }
+  @keyframes field-lod-in { from { opacity: 0; } }
+
+  .field-card .field-card__overview-content {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    width: auto;
+    max-width: none;
+    height: 100%;
+    margin: 0;
+    /* 上边距随卡高收缩（矮卡至少放得下一行字，概览不出现空盒子）；下方只需留 4px，字不会贴边 */
+    --o-pad: clamp(2px, calc((100cqh - 18.5px) / 2), 8px);
+    padding: var(--o-pad) 8px 8px;
+    box-sizing: border-box;
+    border-radius: 0;
+    background: none;
+    color: var(--fg-1);
+  }
+  /* 主行：--o-avail 是留给它的高度，--o-max 是最多几行；--o-sub 是副行占的高度（放不下时为 0） */
+  .field-card .field-card__overview h3 {
+    --o-avail: calc(100cqh - var(--o-pad) - 4px - var(--o-sub, 0px));
+    --o-max: 2;
+    flex: none;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: min(var(--o-max), max(1, round(down, max(1lh, var(--o-avail)) / 1lh, 1)));
+    max-height: max(1.32em, round(down, max(0px, var(--o-avail)), 1lh));
+    margin: 0;
+    overflow: hidden;
+    font: var(--fw-semibold) var(--fs-sm)/1.32 var(--font-ui);
+    letter-spacing: 0;
+    color: var(--fg-1);
+    text-shadow: none;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .field-card .field-card__overview h3:lang(en) { font-family: var(--font-ui-latin); font-size: var(--fs-xs); word-break: normal; overflow-wrap: normal; }
+  .field-card .field-card__overview p {
+    display: block;
+    margin: 0;
+    overflow: visible;
+    font-size: inherit;
+    line-height: inherit;
+    white-space: normal;
+    opacity: 1;
+    -webkit-line-clamp: none;
+  }
+  .field-card .field-card__overview-sub {
+    flex: none;
+    margin-top: 4px;
+    overflow: hidden;
+    font: var(--fw-book) var(--fs-xs)/16px var(--font-ui);
+    color: var(--fg-3);
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* --- features/cards/folder-lod-05.css --- */
+/* W3-B: far article folder, title kept to whole lines on the inserted sheet. */
+@layer features {
+  .field-card .field-card__overview--article .field-card__overview-content { --o-sub: 0px; padding-top: calc(var(--o-pad) + 12px); }
+  .field-card .field-card__overview--article .field-card__overview-sub { display: none; }
+}

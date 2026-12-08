@@ -3,18 +3,15 @@
 @layer tokens {
   :root {
     --ink: var(--fg-1); --muted: var(--fg-2); --blue: var(--fg-2); --line: var(--border-hair);
-    --canvas: var(--bg-canvas); --paper: var(--bg-surface); --sidebar-surface: var(--bg-sidebar);
-    --text-primary: var(--fg-1); --text-secondary: var(--fg-2); --placeholder: var(--fg-3);
-    --surface-raised: var(--bg-elevated); --surface-subtle: var(--bg-sunken); --surface-soft: var(--bg-sunken);
-    --surface-hover: var(--bg-hover); --surface-selected: var(--bg-selected); --surface-selected-hover: var(--bg-pressed);
+    --canvas: var(--bg-canvas); --paper: var(--bg-surface);
+    --surface-subtle: var(--bg-sunken); --surface-soft: var(--bg-sunken);
+    --surface-hover: var(--bg-hover); --surface-selected: var(--bg-selected);
     --line-strong: var(--border-strong); --chrome-line: var(--border-hair);
-    --focus: var(--focus-ring); --focus-soft: var(--light-wash);
+    --focus: var(--focus-ring);
     --danger: var(--status-danger-fg); --danger-surface: var(--status-danger-bg);
     --success: var(--status-success-fg); --success-surface: var(--status-success-bg);
     --warning: var(--status-warning-fg); --warning-surface: var(--status-warning-bg);
-    --note-paper: var(--note-bg); --note-ink: var(--note-fg); --quote-paper: var(--quote-bg); --quote-ink: var(--fg-1);
-    --shadow-panel-legacy: var(--shadow-panel); --shadow-popover: var(--shadow-tool); --scrim: var(--bg-scrim);
-    --action-blue: var(--action-bg); --action-blue-hover: var(--action-bg-hover); --action-ink: var(--action-fg);
+    --quote-paper: var(--quote-bg); --quote-ink: var(--fg-1);
     --sidebar: var(--sidebar-w);
     /* React Flow */
     --xy-background-color: var(--bg-canvas);

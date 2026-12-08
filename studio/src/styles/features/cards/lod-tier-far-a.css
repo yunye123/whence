@@ -1,3 +1,6 @@
+/* Consolidated card LOD styles (far tier part A, exact cascade order) */
+
+/* --- features/cards/video-lod-01.css --- */
 /* W3-A: video-specific simplified face and photograph/strip silhouette. */
 @layer features {
   .field-card--video[data-lod="simple"][data-lod-frame]:not(.is-playing) .field-card__surface {
@@ -43,4 +46,15 @@
   .field-card--video .field-card__overview-play { width: 18px; height: 18px; }
   .field-card--video .field-card__overview-play::after { content: ''; position: absolute; top: 5px; left: 7px; border-left: 6px solid var(--media-button-fg); border-block: 4px solid transparent; }
   .field-card--video .field-card__overview-live { width: 6px; height: 6px; background: var(--fg-1); box-shadow: 0 0 0 4px var(--media-button-bg); }
+}
+
+/* --- features/cards/image-lod-04.css --- */
+/* W1-E: features/lod.css; original cascade position retained by styles/index.css. */
+@layer features {
+
+  /* 图片：画面就是剪影；文件丢失时写明 */
+  .field-card .field-card__overview--image.has-picture { background: none; }
+  .field-card .field-card__overview--image:not(.has-picture) { background: var(--paper-wall); }
+  .field-card .field-card__overview--image:not(.has-picture) .field-card__overview-content { justify-content: center; }
+  .field-card .field-card__overview--image:not(.has-picture) h3 { font-weight: var(--fw-medium); color: var(--fg-3); }
 }

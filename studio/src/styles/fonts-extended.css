@@ -1,0 +1,6 @@
+/* 扩展中文正文与冷字集字体表：主入口首屏之后异步注入，不阻塞首屏 CSSOM 解析。 */
+@import '../assets/fonts/noto-sans-sc/wght.css';
+@import '../assets/fonts/noto-serif-sc/wght.css';
+@import '../assets/fonts/lxgw-wenkai-screen/result.css';
+@import '../assets/fonts/noto-sans-sc-body/body.css';
+@import '../assets/fonts/noto-serif-sc-body/body.css';

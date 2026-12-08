@@ -11,7 +11,9 @@ let loadedInspector: InspectorModule | null = null;
  * after the first screen and again the moment a source is about to open, so the panel rarely has to wait for it.
  */
 export function preloadInspector(): Promise<InspectorModule> {
-  inspectorModule ??= import('../Inspector').then(module => { loadedInspector = module; return module; }).catch(error => { inspectorModule = null; throw error; });
+  inspectorModule ??= Promise.all([import('../Inspector'), import('../styles/inspector-bundle.css')])
+    .then(([module]) => { loadedInspector = module; return module; })
+    .catch(error => { inspectorModule = null; throw error; });
   return inspectorModule;
 }
 
