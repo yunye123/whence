@@ -230,6 +230,11 @@ if(surface==='toast')setTimeout(()=>showToast('契约提示',{duration:null}),10
   const vite = await import('vite');
   let server: Awaited<ReturnType<typeof vite.createServer>> | undefined;
   let url = '';
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  t.signal.addEventListener('abort', () => { void browser?.close(); void server?.close(); }, { once: true });
+  const errors: string[] = [], notifications: string[] = [], checks: string[] = [];
+  const channel = process.env.FIELD_TEST_CHANNEL;
+  const browserPromise = chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
   // Independent worktrees need separate pools; the default remains the W1-C pool.
   const firstPort = Number(process.env.FIELD_CONTRACT_PORT ?? 5320);
   assert.ok(Number.isInteger(firstPort) && firstPort >= 1024 && firstPort <= 65531 && !(firstPort <= 5178 && firstPort + 4 >= 5178), 'FIELD_CONTRACT_PORT must name a five-port pool outside the daily 5178 port');
@@ -238,43 +243,56 @@ if(surface==='toast')setTimeout(()=>showToast('契约提示',{duration:null}),10
     try { await candidate.listen(); server = candidate; url = `http://127.0.0.1:${port}/output/desk-v2/W1-C/contract-browser.html`; break; }
     catch (e) { await candidate.close(); if (port === firstPort + 4) throw e; }
   }
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
-  t.signal.addEventListener('abort', () => { void browser?.close(); void server?.close(); }, { once: true });
-  const errors: string[] = [], notifications: string[] = [], checks: string[] = [];
+  const settle = (p: Awaited<ReturnType<NonNullable<typeof browser>['newPage']>>) => p.evaluate(() =>
+    Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})))
+      .then(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))),
+  );
   try {
-    const channel = process.env.FIELD_TEST_CHANNEL;
-    browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    page.setDefaultTimeout(15000);
-    page.on('pageerror', e => errors.push(e.message));
-    page.on('console', message => { if (message.text().includes('ResizeObserver loop')) notifications.push(message.text()); });
-    await page.addInitScript(() => localStorage.setItem('field-welcome-v1', 'seen'));
-    await page.goto(url); await page.getByTestId('canvas').waitFor();
-    assert.equal(await page.locator('.flow-container').count(), 1);
-    await page.getByTestId('save-status').filter({ hasText: '已保存到本机' }).waitFor();
-    const add = page.getByRole('button', { name: '添加', exact: true }); await add.click();
-    await page.getByRole('menu').waitFor(); assert.ok(await page.getByRole('menuitem').count() >= 7);
-    await page.keyboard.press('Escape'); checks.push('App canvas/flow-container/save-status and actual add menu');
-    await page.getByRole('button', { name: '小地图', exact: true }).click();
-    await page.locator('.react-flow__minimap').waitFor(); checks.push('actual React Flow minimap');
-    for (const theme of ['light', 'dark']) {
-      await page.getByRole('combobox', { name: '外观模式' }).selectOption(theme);
-      await page.waitForTimeout(300); // Screenshot only: allow finite appearance transitions to settle.
-      await page.screenshot({ path: path.join(out, `contracts-${theme}.png`) });
-    }
-    for (const surface of ['search', 'viewer', 'dialog', 'toast']) {
-      await page.goto(`${url}?surface=${surface}`);
-      if (surface === 'search') { await page.locator('.workspace-search').waitFor(); await page.getByRole('dialog', { name: '搜索与命令' }).waitFor(); }
-      if (surface === 'viewer') { await page.getByRole('dialog', { name: '契约原图' }).waitFor(); await page.getByTestId('image-zoom-value').waitFor(); await page.getByTestId('image-pixel-dimensions').waitFor(); }
-      if (surface === 'dialog') await page.locator('dialog.inspector-dialog').filter({ has: page.getByRole('heading', { name: '契约对话框' }) }).waitFor();
-      if (surface === 'toast') { await page.locator('.busy-toast').waitFor(); await page.locator('.toast').waitFor(); }
-      checks.push(`real portal: ${surface}`);
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate(theme => { document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme; }, theme);
-        await page.waitForTimeout(300);
-        await page.screenshot({ path: path.join(out, `${surface}-${theme}.png`) });
-      }
-    }
+    browser = await browserPromise;
+    const appRun = (async () => {
+      const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
+      page.setDefaultTimeout(15000);
+      page.on('pageerror', e => errors.push(e.message));
+      page.on('console', message => { if (message.text().includes('ResizeObserver loop')) notifications.push(message.text()); });
+      try {
+        await page.addInitScript(() => localStorage.setItem('field-welcome-v1', 'seen'));
+        await page.goto(url); await page.getByTestId('canvas').waitFor();
+        assert.equal(await page.locator('.flow-container').count(), 1);
+        await page.getByTestId('save-status').filter({ hasText: '已保存到本机' }).waitFor();
+        const add = page.getByRole('button', { name: '添加', exact: true }); await add.click();
+        await page.getByRole('menu').waitFor(); assert.ok(await page.getByRole('menuitem').count() >= 7);
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: '小地图', exact: true }).click();
+        await page.locator('.react-flow__minimap').waitFor();
+        for (const theme of ['light', 'dark']) {
+          await page.getByRole('combobox', { name: '外观模式' }).selectOption(theme);
+          await settle(page); // Screenshot only: allow finite appearance transitions to settle deterministically.
+          await page.screenshot({ path: path.join(out, `contracts-${theme}.png`) });
+        }
+        return ['App canvas/flow-container/save-status and actual add menu', 'actual React Flow minimap'];
+      } finally { await page.close(); }
+    })();
+    const portalRun = Promise.all((['search', 'viewer', 'dialog', 'toast'] as const).map(async surface => {
+      const p = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
+      p.setDefaultTimeout(15000);
+      p.on('pageerror', e => errors.push(e.message));
+      p.on('console', message => { if (message.text().includes('ResizeObserver loop')) notifications.push(message.text()); });
+      try {
+        await p.goto(`${url}?surface=${surface}`);
+        if (surface === 'search') { await p.locator('.workspace-search').waitFor(); await p.getByRole('dialog', { name: '搜索与命令' }).waitFor(); }
+        if (surface === 'viewer') { await p.getByRole('dialog', { name: '契约原图' }).waitFor(); await p.getByTestId('image-zoom-value').waitFor(); await p.getByTestId('image-pixel-dimensions').waitFor(); }
+        if (surface === 'dialog') await p.locator('dialog.inspector-dialog').filter({ has: p.getByRole('heading', { name: '契约对话框' }) }).waitFor();
+        if (surface === 'toast') { await p.locator('.busy-toast').waitFor(); await p.locator('.toast').waitFor(); }
+        for (const theme of ['light', 'dark']) {
+          await p.evaluate(t => { document.documentElement.dataset.theme = t; document.documentElement.style.colorScheme = t; }, theme);
+          await settle(p);
+          await p.screenshot({ path: path.join(out, `${surface}-${theme}.png`) });
+        }
+        return `real portal: ${surface}`;
+      } finally { await p.close(); }
+    }));
+    const [appChecks, portalChecks] = await Promise.all([appRun, portalRun]);
+    checks.push(...appChecks, ...portalChecks);
     assert.deepEqual(errors, []);
     await fs.writeFile(path.join(out, 'browser-contracts.json'), JSON.stringify({ status: 'passed', url, checks, errors, notifications, isolation: 'ephemeral browser context; no native profile', themes: ['light', 'dark'] }, null, 2));
   } finally { await browser?.close(); await server?.close(); }

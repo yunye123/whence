@@ -205,21 +205,25 @@ export function measureTextLines(text: string, options: TextOptions): readonly T
   const paragraphs = text.split(/\r\n|[\r\n]/u);
   if (paragraphs.length > 1 && paragraphs.at(-1) === '') paragraphs.pop(); // final preserved newline has no following text line
   const collapsedRuns: TextRun[] = [];
+  const newlineLenAt = (pos: number): number => {
+    const c = text.charCodeAt(pos);
+    if (c === 13) return text.charCodeAt(pos + 1) === 10 ? 2 : 1;
+    return c === 10 ? 1 : 0;
+  };
   for (const paragraph of paragraphs) {
     const runs = keepTail(paragraphRuns(paragraph, { ...options, width }, measure), options.minRun ?? 0);
     if (space === 'normal') {
       collapsedRuns.push(...runs.map(run => ({ ...run, from: run.from + from, to: run.to + from })));
       from += paragraph.length;
-      const newline = text.slice(from).match(/^(?:\r\n|[\r\n])/u)?.[0];
-      if (newline) collapsedRuns.push({ from, to: from + newline.length, text: newline });
-      from += newline?.length ?? 0;
+      const nl = newlineLenAt(from);
+      if (nl) collapsedRuns.push({ from, to: from + nl, text: text.slice(from, from + nl) });
+      from += nl;
       continue;
     }
     const wrapped = space === 'pre' ? [{ from: 0, to: paragraph.length, text: paragraph }] : wrapParagraph(runs, width, measure);
     lines.push(...(wrapped.length ? wrapped.map(line => ({ ...line, from: line.from + from, to: line.to + from })) : [{ from, to: from, text: '' }]));
     from += paragraph.length;
-    const newline = text.slice(from).match(/^(?:\r\n|[\r\n])/u)?.[0];
-    from += newline?.length ?? 0;
+    from += newlineLenAt(from);
   }
   if (space === 'normal' && text.trim()) lines.push(...wrapParagraph(collapsedRuns, width, measure));
   return remember(linesCache, key, Object.freeze(lines.map(line => Object.freeze(line))), CACHE_LIMIT);

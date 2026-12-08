@@ -49,7 +49,7 @@ export function edgeGeometry(data: Pick<FieldEdgeData, 'kind' | 'citeKey' | 'foo
 }
 // Bounded module LRU; virtualization/remount never clears it.
 interface CacheEntry { signature: string; anchors: NodeAnchors | undefined }
-const CACHE_LIMIT = 1200, cache = new Map<string, CacheEntry>();
+const CACHE_LIMIT = 16_000, cache = new Map<string, CacheEntry>();
 const pending = new Map<string, { root: ParentNode; signature: string }>();
 const listeners = new Set<() => void>();
 const roots = new Map<HTMLElement, MutationObserver>();
@@ -61,14 +61,54 @@ export const getAnchorVersion = () => version;
 export const getNodeAnchors = (id: string): NodeAnchors | undefined => {
   const hit = cache.get(id); if (hit) { cache.delete(id); cache.set(id, hit); } return hit?.anchors;
 };
-export const anchorsPending = (id: string) => pending.has(id) || !cache.has(id);
 function bump() {
   version++; if (notifyQueued) return; notifyQueued = true;
   queueMicrotask(() => { notifyQueued = false; for (const listener of [...listeners]) listener(); });
 }
 const FONT_SIGNATURE = 'desk-v2:Noto Sans SC Variable|Noto Serif SC Variable|Field Punct Sans|IBM Plex Mono|LXGW WenKai Screen';
+const dataHashCache = new WeakMap<object, string>();
+function hashValue(value: unknown, h = 0x811c9dc5): number {
+  if (value === null || value === undefined) return Math.imul(h ^ 0x9e, 16777619) >>> 0;
+  const t = typeof value;
+  if (t === 'string') {
+    const s = value as string;
+    h = Math.imul(h ^ 1 ^ s.length, 16777619) >>> 0;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    return h;
+  }
+  if (t === 'number' || t === 'boolean') return hashValue(String(value), Math.imul(h ^ 2, 16777619) >>> 0);
+  if (Array.isArray(value)) {
+    h = Math.imul(h ^ 3 ^ value.length, 16777619) >>> 0;
+    for (let i = 0; i < value.length; i++) h = hashValue(value[i], h);
+    return h;
+  }
+  if (t === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    h = Math.imul(h ^ 4 ^ keys.length, 16777619) >>> 0;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (obj[k] === undefined) continue;
+      h = hashValue(k, h);
+      h = hashValue(obj[k], h);
+    }
+    return h;
+  }
+  return h;
+}
+function fingerprintData(data: object | undefined): string {
+  if (!data) return '';
+  let fp = dataHashCache.get(data);
+  if (!fp) {
+    const h1 = hashValue(data, 0x811c9dc5);
+    const h2 = hashValue(data, 0x9e3779b1);
+    fp = `${h1.toString(36)}:${h2.toString(36)}`;
+    dataHashCache.set(data, fp);
+  }
+  return fp;
+}
 export function anchorSignature(width: number, height: number, data: object | undefined, lod: EdgeLod, tier = 1, fontSignature = FONT_SIGNATURE): string {
-  return JSON.stringify([width, height, data, lod, tier, fontSignature, fontEpoch]);
+  return `${width}|${height}|${fingerprintData(data)}|${lod}|${tier}|${fontSignature}|${fontEpoch}`;
 }
 const escapeId = (id: string) => typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&');
 const moving = (root: ParentNode) => root instanceof Element && !!root.closest('.is-moving');

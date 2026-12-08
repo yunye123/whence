@@ -17,3 +17,4 @@ Thumbs.db
 *.field.json
 *.sqlite*
 *.db
+*.tsbuildinfo

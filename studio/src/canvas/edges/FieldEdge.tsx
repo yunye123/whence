@@ -90,12 +90,24 @@ function FieldEdgeView({ id, source, target, data, selected, label: storedLabelV
   const label = useStore(useCallback((state: ReactFlowState) => selectEdgeLayout(state, version).labels.get(id), [id, version]));
   const lod = useStore(selectEdgeLod);
   const tier = useStore(selectTier);
-  const focused = useSyncExternalStore(subscribeFocus, getFocusedEdge, getFocusedEdge);
-  const editing = useSyncExternalStore(subscribeEditing, getEditingEdge, getEditingEdge) === id;
+  const labelFocused = useSyncExternalStore(
+    subscribeFocus,
+    useCallback(() => !!label && focusedEdge !== null && label.members.includes(focusedEdge), [label]),
+    () => false,
+  );
+  const editing = useSyncExternalStore(
+    subscribeEditing,
+    useCallback(() => getEditingEdge() === id, [id]),
+    () => false,
+  );
   const canEdit = useStore(selectCanEdit) && !data?.derived;
   // The action bar belongs to a thread selected on its own (cards selected too get the card bar instead).
-  const alone = useStore(useCallback((state: ReactFlowState) => !!selected
-    && state.edges.reduce((count, edge) => count + (edge.selected ? 1 : 0), 0) === 1 && !state.nodes.some(node => node.selected), [selected]));
+  const alone = useStore(useCallback((state: ReactFlowState) => {
+    if (!selected) return false;
+    let selectedEdges = 0;
+    for (const edge of state.edges) if (edge.selected && ++selectedEdges > 1) return false;
+    return selectedEdges === 1 && !state.nodes.some(node => node.selected);
+  }, [selected]));
   // Quantized like the labels (K9-7); only the thread whose box is open subscribes.
   const editScale = useStore(useCallback((state: ReactFlowState) => (editing ? editorScale(state.transform[2]) : 1), [editing]));
   const store = useStoreApi();
@@ -187,7 +199,6 @@ function FieldEdgeView({ id, source, target, data, selected, label: storedLabelV
 
   if (!geometry) return null;
   const { d, start, end, kind } = geometry;
-  const labelFocused = !!label && focused !== null && label.members.includes(focused);
   // Keep congested labels hidden even when selected; aria carries the full stored label.
   const showLabel = !editing && !!label && label.clean && lod !== 'far';
   const middle = cubicAt(geometry.curve, .5);

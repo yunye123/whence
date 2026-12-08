@@ -11,8 +11,6 @@ export const LABEL_HEIGHT = 18;
 export const LABEL_PAD_X = 7;
 /** 超过这个宽度的用户标签在界面上省略，完整文字留在 title 与 aria-label 里。 */
 export const LABEL_MAX_TEXT_WIDTH = 168;
-/** 中点上方 14px（标签中心到线的距离）。 */
-export const LABEL_OFFSET = 13;
 /** 标签与卡片、标签与标签之间至少留出的距离。 */
 export const LABEL_MARGIN = 4;
 
@@ -71,6 +69,86 @@ const boxAt = (center: Point, width: number, height: number): Box => ({ x: cente
 
 const SEARCH_REACH = 640;
 const r1 = (value: number) => Math.round(value);
+const OBS_CELL = 400;
+const TAKEN_CELL = 200;
+const CELL_BIAS = 1_048_576;
+const CELL_STRIDE = 2_097_152;
+
+class SpatialIndex<T> {
+  private cells = new Map<number, number[]>();
+  private items: T[] = [];
+  private stamps: Int32Array = new Int32Array(64);
+  private currentStamp = 0;
+  constructor(private readonly cell: number) {}
+  insert(box: Box, item: T): void {
+    const idx = this.items.length;
+    this.items.push(item);
+    if (idx >= this.stamps.length) {
+      const grown = new Int32Array(this.stamps.length * 2);
+      grown.set(this.stamps);
+      this.stamps = grown;
+    }
+    const x0 = Math.floor(box.x / this.cell), x1 = Math.floor((box.x + box.width) / this.cell);
+    const y0 = Math.floor(box.y / this.cell), y1 = Math.floor((box.y + box.height) / this.cell);
+    for (let cx = x0; cx <= x1; cx++) {
+      const base = (cx + CELL_BIAS) * CELL_STRIDE;
+      for (let cy = y0; cy <= y1; cy++) {
+        const key = base + (cy + CELL_BIAS);
+        let bucket = this.cells.get(key);
+        if (!bucket) { bucket = []; this.cells.set(key, bucket); }
+        bucket.push(idx);
+      }
+    }
+  }
+  forEachIn(area: Box, margin: number, fn: (item: T) => void): void {
+    const stamp = ++this.currentStamp;
+    if (stamp === 0x7fffffff) { this.stamps.fill(0); this.currentStamp = 1; }
+    const s = this.currentStamp;
+    const x0 = Math.floor((area.x - margin) / this.cell), x1 = Math.floor((area.x + area.width + margin) / this.cell);
+    const y0 = Math.floor((area.y - margin) / this.cell), y1 = Math.floor((area.y + area.height + margin) / this.cell);
+    for (let cx = x0; cx <= x1; cx++) {
+      const base = (cx + CELL_BIAS) * CELL_STRIDE;
+      for (let cy = y0; cy <= y1; cy++) {
+        const bucket = this.cells.get(base + (cy + CELL_BIAS));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const idx = bucket[i];
+          if (this.stamps[idx] !== s) {
+            this.stamps[idx] = s;
+            fn(this.items[idx]);
+          }
+        }
+      }
+    }
+  }
+  someIn(area: Box, margin: number, pred: (item: T) => boolean): boolean {
+    const stamp = ++this.currentStamp;
+    if (stamp === 0x7fffffff) { this.stamps.fill(0); this.currentStamp = 1; }
+    const s = this.currentStamp;
+    const x0 = Math.floor((area.x - margin) / this.cell), x1 = Math.floor((area.x + area.width + margin) / this.cell);
+    const y0 = Math.floor((area.y - margin) / this.cell), y1 = Math.floor((area.y + area.height + margin) / this.cell);
+    for (let cx = x0; cx <= x1; cx++) {
+      const base = (cx + CELL_BIAS) * CELL_STRIDE;
+      for (let cy = y0; cy <= y1; cy++) {
+        const bucket = this.cells.get(base + (cy + CELL_BIAS));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const idx = bucket[i];
+          if (this.stamps[idx] !== s) {
+            this.stamps[idx] = s;
+            if (pred(this.items[idx])) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+  query(area: Box, margin = 0): T[] {
+    const out: T[] = [];
+    this.forEachIn(area, margin, item => out.push(item));
+    return out;
+  }
+}
 
 /**
  * 依次放置标签；先放的标签成为后放标签的障碍。结果按 key 返回。
@@ -78,42 +156,87 @@ const r1 = (value: number) => Math.round(value);
  */
 export function placeLabels(requests: readonly LabelRequest[], obstacles: readonly Obstacle[], margin = LABEL_MARGIN, previous?: ReadonlyMap<string, PlacedLabel>): Map<string, PlacedLabel> {
   const placed = new Map<string, PlacedLabel>();
-  const taken: Box[] = [];
+  const obsGrid = obstacles.length > 24 ? new SpatialIndex<Obstacle>(OBS_CELL) : null;
+  if (obsGrid) for (const item of obstacles) obsGrid.insert(item.box, item);
+  const takenGrid = new SpatialIndex<Box>(TAKEN_CELL);
+  const takenList: Box[] = [];
   for (const request of requests) {
     if (!request.paths.length) continue;
     const ignore = request.ignore;
-    const active = ignore?.size ? obstacles.filter(item => !ignore.has(item.id)) : obstacles;
-    // Only obstacles near the paths matter: a corridor around the curves' control hull.
-    const near = nearbyObstacles(request, active, Math.max(request.width, request.height) + SEARCH_REACH);
+    const near = nearbyObstacles(request, obstacles, obsGrid, ignore, Math.max(request.width, request.height) + SEARCH_REACH);
     const signature = [
       request.width, request.height, request.lean ? `${r1(request.lean.x)},${r1(request.lean.y)}` : '',
       ...request.paths.map(({ curve, tOrder }) => (curve.routePoints ?? [curve.p0, curve.c1, curve.c2, curve.p1]).map(p => `${r1(p.x)},${r1(p.y)}`).join(' ') + (tOrder?.[0] ?? '')),
       ...near.map(item => `${item.id}:${r1(item.box.x)},${r1(item.box.y)},${r1(item.box.width)},${r1(item.box.height)}`),
     ].join('|');
     const old = previous?.get(request.key);
-    const result = old && old.signature === signature && !taken.some(box => boxesIntersect(old.box, box, margin))
+    const oldBlocked = old && old.signature === signature
+      ? (takenList.length > 16
+        ? takenGrid.someIn(old.box, margin, box => boxesIntersect(old.box, box, margin))
+        : takenList.some(box => boxesIntersect(old.box, box, margin)))
+      : true;
+    const result = old && old.signature === signature && !oldBlocked
       ? old
-      : { ...placeOne(request, near, taken, margin), signature };
+      : { ...placeOne(request, near, obsGrid, ignore, takenList.length > 16 ? takenGrid : null, takenList, margin), signature };
     placed.set(request.key, result);
-    taken.push(result.box);
+    takenList.push(result.box);
+    takenGrid.insert(result.box, result.box);
   }
   return placed;
 }
 
-function placeOne(request: LabelRequest, near: readonly Obstacle[], taken: readonly Box[], margin: number): Omit<PlacedLabel, 'signature'> {
+function placeOne(
+  request: LabelRequest,
+  near: readonly Obstacle[],
+  obsGrid: SpatialIndex<Obstacle> | null,
+  ignore: ReadonlySet<string> | undefined,
+  takenGrid: SpatialIndex<Box> | null,
+  taken: readonly Box[],
+  margin: number,
+): Omit<PlacedLabel, 'signature'> {
   const { width, height } = request;
-  // The label should not sit on its own thread either (soft rule: preferred, not required).
-  const samples = request.paths.flatMap(({ curve }) => Array.from({ length: 33 }, (_, i) => cubicAt(curve, i / 32)));
+  let samples: Point[] | null = null;
+  const getSamples = () => {
+    if (!samples) {
+      samples = [];
+      for (const { curve } of request.paths) for (let i = 0; i <= 32; i++) samples.push(cubicAt(curve, i / 32));
+    }
+    return samples;
+  };
   const hardCost = (box: Box) => {
     let cost = 0;
-    for (const item of near) if (boxesIntersect(box, item.box, margin)) cost += overlapArea(box, inflate(item.box, margin)) * 10 + 1;
-    for (const item of taken) if (boxesIntersect(box, item, margin)) cost += overlapArea(box, inflate(item, margin)) + 1;
+    if (obsGrid) {
+      obsGrid.forEachIn(box, margin, item => {
+        if ((!ignore || !ignore.has(item.id)) && boxesIntersect(box, item.box, margin)) {
+          cost += overlapArea(box, inflate(item.box, margin)) * 10 + 1;
+        }
+      });
+    } else {
+      for (let i = 0; i < near.length; i++) {
+        const item = near[i];
+        if (boxesIntersect(box, item.box, margin)) cost += overlapArea(box, inflate(item.box, margin)) * 10 + 1;
+      }
+    }
+    if (takenGrid) {
+      takenGrid.forEachIn(box, margin, item => {
+        if (boxesIntersect(box, item, margin)) cost += overlapArea(box, inflate(item, margin)) + 1;
+      });
+    } else {
+      for (let i = 0; i < taken.length; i++) {
+        const item = taken[i];
+        if (boxesIntersect(box, item, margin)) cost += overlapArea(box, inflate(item, margin)) + 1;
+      }
+    }
     return cost;
   };
   const softCost = (box: Box) => {
     const area = inflate(box, 2);
+    const pts = getSamples();
     let cost = 0;
-    for (const p of samples) if (p.x > area.x && p.x < area.x + area.width && p.y > area.y && p.y < area.y + area.height) cost++;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (p.x > area.x && p.x < area.x + area.width && p.y > area.y && p.y < area.y + area.height) cost++;
+    }
     return cost;
   };
   let free: { center: Point; soft: number } | null = null;
@@ -208,7 +331,7 @@ function clearance(point: Point, obstacles: readonly Obstacle[]): number {
   return nearest;
 }
 
-function nearbyObstacles(request: LabelRequest, obstacles: readonly Obstacle[], reach: number): Obstacle[] {
+function nearbyObstacles(request: LabelRequest, obstacles: readonly Obstacle[], obsGrid: SpatialIndex<Obstacle> | null, ignore: ReadonlySet<string> | undefined, reach: number): Obstacle[] {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const { curve } of request.paths) {
     for (const p of [curve.p0, curve.c1, curve.c2, curve.p1]) {
@@ -216,5 +339,11 @@ function nearbyObstacles(request: LabelRequest, obstacles: readonly Obstacle[], 
     }
   }
   const area: Box = { x: minX - reach, y: minY - reach, width: maxX - minX + reach * 2, height: maxY - minY + reach * 2 };
-  return obstacles.filter(item => boxesIntersect(item.box, area));
+  const pool = obsGrid ? obsGrid.query(area) : obstacles;
+  const out: Obstacle[] = [];
+  for (let i = 0; i < pool.length; i++) {
+    const item = pool[i];
+    if ((!ignore || !ignore.has(item.id)) && boxesIntersect(item.box, area)) out.push(item);
+  }
+  return out;
 }

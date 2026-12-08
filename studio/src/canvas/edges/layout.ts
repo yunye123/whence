@@ -95,7 +95,10 @@ export function computeEdgeLayout(nodes: readonly LayoutNode[], edges: readonly 
   const labels = new Map<string, EdgeLabelLayout>();
   for (const [key, label] of placed) {
     const info = meta.get(key)!;
-    const { anchor, leader } = labelTether(label.box, curvesByKey.get(key) ?? [], labelScale, !!label.detached);
+    const prevLabel = previous?.placements.get(key) === label ? previous.labels.get(info.owner) : undefined;
+    const { anchor, leader } = prevLabel && prevLabel.scale === labelScale
+      ? prevLabel
+      : labelTether(label.box, curvesByKey.get(key) ?? [], labelScale, !!label.detached);
     labels.set(info.owner, { key, ...info, center: label.center, box: label.box, scale: labelScale, clean: label.clean, anchor, leader });
   }
   return { geometry, labels, placements: placed };
@@ -115,17 +118,21 @@ export const SHORT_THREAD = 120;
  */
 export const TETHER_END = .15;
 export function labelTether(box: Box, curves: readonly Cubic[], scale = 1, detached = true): { anchor: Point; leader?: { from: Point; to: Point } } {
+  const bx1 = box.x + box.width, by1 = box.y + box.height;
   const centre = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  const edgePoint = (p: Point): Point => ({ x: Math.min(Math.max(p.x, box.x), box.x + box.width), y: Math.min(Math.max(p.y, box.y), box.y + box.height) });
-  let anchor = centre, onBox = centre, best = Infinity;
-  for (const curve of curves) {
+  let anchor = centre, onBox = centre, bestSq = Infinity;
+  for (let c = 0; c < curves.length; c++) {
+    const curve = curves[c];
     for (let i = 0; i <= 48; i++) {
       const point = cubicAt(curve, TETHER_END + (1 - 2 * TETHER_END) * i / 48);
-      const near = edgePoint(point);
-      const distance = Math.hypot(point.x - near.x, point.y - near.y);
-      if (distance < best) { best = distance; anchor = point; onBox = near; }
+      const nx = point.x < box.x ? box.x : point.x > bx1 ? bx1 : point.x;
+      const ny = point.y < box.y ? box.y : point.y > by1 ? by1 : point.y;
+      const dx = point.x - nx, dy = point.y - ny;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestSq) { bestSq = dSq; anchor = point; onBox = { x: nx, y: ny }; }
     }
   }
+  const best = Math.sqrt(bestSq);
   const short = curves.some(curve => Math.hypot(curve.p1.x - curve.p0.x, curve.p1.y - curve.p0.y) < SHORT_THREAD);
   if (!(detached || short) || best <= LEADER_GAP * scale) return { anchor };
   const dx = anchor.x - onBox.x, dy = anchor.y - onBox.y;
@@ -148,7 +155,7 @@ export const lodForZoom = (zoom: number): EdgeLod => (zoom >= LOD_FULL_MIN ? 'fu
 export const selectEdgeLod = (state: ReactFlowState): EdgeLod => lodForZoom(state.transform[2]);
 
 /** 量化缩放 `--z-tier = floor(zoom × 20) / 20`（§0 规则 4）。 */
-export const zoomTier = (zoom: number): number => Math.max(0.05, Math.floor(zoom * 20 + 1e-6) / 20);
+export const zoomTier = (zoom: number): number => Math.max(0.05, Math.floor((Number.isFinite(zoom) && zoom > 0 ? zoom : 1) * 20 + 1e-6) / 20);
 /**
  * 标签字号补偿：屏幕上不小于 12px（中文下限，§0 规则 6），平常是 12px。
  * 概览档不显示标签，固定为 1，免得缩放时反复重排。

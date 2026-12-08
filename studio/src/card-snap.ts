@@ -57,31 +57,60 @@ export function snapCards(nodes: BoardNode[], movingIds: readonly string[], meas
   if (!moved.length || moved.some(node => !Number.isFinite(node.position.x) || !Number.isFinite(node.position.y))) return EMPTY();
   const bounds = options.getBounds ?? getCardBounds;
   const group = aggregateBounds(moved.map(node => bounds(node, measurements)));
+  let minMovedX = Infinity, maxMovedX = -Infinity, minMovedY = Infinity, maxMovedY = -Infinity;
+  for (let i = 0; i < moved.length; i++) {
+    const p = moved[i].position;
+    if (p.x < minMovedX) minMovedX = p.x;
+    if (p.x > maxMovedX) maxMovedX = p.x;
+    if (p.y < minMovedY) minMovedY = p.y;
+    if (p.y > maxMovedY) maxMovedY = p.y;
+  }
   const references = options.referenceIds ? new Set(options.referenceIds) : undefined;
-  const candidates = nodes.filter(node => !moving.has(node.id) && node.data.kind !== 'frame'
-    && (!references || references.has(node.id)) && Number.isFinite(node.position.x) && Number.isFinite(node.position.y));
   const winners: Partial<Record<'x' | 'y', { distance: number; offset: number; guide: SnapGuide; rank: number }>> = {};
+  const gRight = group.x + group.width, gBottom = group.y + group.height;
+  const gMidX = group.x + group.width / 2, gMidY = group.y + group.height / 2;
+  const padding = 12 / zoom;
 
-  for (const node of candidates) {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (moving.has(node.id) || node.data.kind === 'frame' || (references && !references.has(node.id))
+      || !Number.isFinite(node.position.x) || !Number.isFinite(node.position.y)) continue;
     const reference = bounds(node, measurements);
-    for (const axis of ['x', 'y'] as const) {
-      const other = axis === 'x' ? 'y' : 'x';
-      const otherSize = other === 'x' ? 'width' : 'height';
-      if (intervalGap(group[other], group[other] + group[otherSize], reference[other], reference[other] + reference[otherSize]) > orthogonalGap) continue;
-      for (const [rank, feature] of FEATURES.entries()) {
-        const target = featurePosition(reference, axis, feature);
-        const offset = target - featurePosition(group, axis, feature);
+    const rRight = reference.x + reference.width, rBottom = reference.y + reference.height;
+    const gapY = intervalGap(group.y, gBottom, reference.y, rBottom);
+    const gapX = intervalGap(group.x, gRight, reference.x, rRight);
+    if (gapY > orthogonalGap && gapX > orthogonalGap) continue;
+    if (gapY <= orthogonalGap) {
+      const rx = [reference.x, reference.x + reference.width / 2, rRight];
+      const gx = [group.x, gMidX, gRight];
+      for (let rank = 0; rank < 3; rank++) {
+        const target = rx[rank];
+        const offset = target - gx[rank];
         const distance = Math.abs(offset);
-        if (distance > threshold || moved.some(item => Math.abs(item.position[axis] + offset) > COORDINATE_LIMIT)) continue;
-        const current = winners[axis];
-        // Stable ID and feature ordering prevents guide flicker at equal distances.
+        if (distance > threshold || minMovedX + offset < -COORDINATE_LIMIT || maxMovedX + offset > COORDINATE_LIMIT) continue;
+        const current = winners.x;
         if (current && (distance > current.distance || (distance === current.distance
           && (rank > current.rank || (rank === current.rank && node.id.localeCompare(current.guide.referenceId) >= 0))))) continue;
-        const padding = 12 / zoom;
-        winners[axis] = { distance, offset, rank, guide: {
-          axis, position: target, from: Math.min(group[other], reference[other]) - padding,
-          to: Math.max(group[other] + group[otherSize], reference[other] + reference[otherSize]) + padding,
-          referenceId: node.id, feature,
+        winners.x = { distance, offset, rank, guide: {
+          axis: 'x', position: target, from: Math.min(group.y, reference.y) - padding,
+          to: Math.max(gBottom, rBottom) + padding, referenceId: node.id, feature: FEATURES[rank],
+        } };
+      }
+    }
+    if (gapX <= orthogonalGap) {
+      const ry = [reference.y, reference.y + reference.height / 2, rBottom];
+      const gy = [group.y, gMidY, gBottom];
+      for (let rank = 0; rank < 3; rank++) {
+        const target = ry[rank];
+        const offset = target - gy[rank];
+        const distance = Math.abs(offset);
+        if (distance > threshold || minMovedY + offset < -COORDINATE_LIMIT || maxMovedY + offset > COORDINATE_LIMIT) continue;
+        const current = winners.y;
+        if (current && (distance > current.distance || (distance === current.distance
+          && (rank > current.rank || (rank === current.rank && node.id.localeCompare(current.guide.referenceId) >= 0))))) continue;
+        winners.y = { distance, offset, rank, guide: {
+          axis: 'y', position: target, from: Math.min(group.x, reference.x) - padding,
+          to: Math.max(gRight, rRight) + padding, referenceId: node.id, feature: FEATURES[rank],
         } };
       }
     }

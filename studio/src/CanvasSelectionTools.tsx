@@ -196,30 +196,45 @@ export function computeSelectionToolsPlacement(input: SelectionToolsPlacementInp
     ? { x: left, y: top, width: bar.width, height: bar.height + ARROW }
     : side === 'below' ? { x: left, y: top - ARROW, width: bar.width, height: bar.height + ARROW }
       : { x: left, y: top, width: bar.width, height: bar.height };
-  const cost = (box: Rect) => {
+  // Pre-filter obstacles to the reachable horizontal span around the selection before row scoring.
+  const reach = Math.max(0, bar.width / 2 - 16);
+  const minLeft = selection.x + 32 - bar.width, maxLeft = selection.x + selection.width - 32;
+  const spanMinX = Math.min(centred, clampLeft(minLeft), clampLeft(centerX - bar.width / 2 - reach)) - 8;
+  const spanMaxX = Math.max(centred, clampLeft(maxLeft), clampLeft(centerX - bar.width / 2 + reach)) + bar.width + 8;
+  const bandObstacles = (rowTop: number, rowBottom: number) =>
+    obstacles.filter(rect => rect.y < rowBottom && rect.y + rect.height > rowTop && rect.x < spanMaxX && rect.x + rect.width > spanMinX);
+
+  const cost = (box: Rect, band: SelectionToolsPlacementInput['obstacles']) => {
     let total = Math.max(0, Math.min(box.height, box.y + box.height - safeBottom)) * bar.width * SAFE_AREA_WEIGHT;
-    for (const rect of obstacles) {
+    for (let i = 0; i < band.length; i++) {
+      const rect = band[i];
       const area = overlapArea(box, rect);
       if (!area) continue;
-      const band = rect.title ? overlapArea(box, { x: rect.x, y: rect.y, width: rect.width, height: Math.min(rect.height, rect.title) }) : 0;
-      total += area * (rect.weight ?? 1) + band * (TITLE_WEIGHT - 1);
+      const titleBand = rect.title ? overlapArea(box, { x: rect.x, y: rect.y, width: rect.width, height: Math.min(rect.height, rect.title) }) : 0;
+      total += area * (rect.weight ?? 1) + titleBand * (TITLE_WEIGHT - 1);
     }
     return total;
   };
 
   // Candidates per row: centred, slides that keep the arrow on the centre, then off-centre positions (the bar
   // still overlaps the selection by ≥32px) and positions just clear of each obstacle in that row.
-  const reach = Math.max(0, bar.width / 2 - 16);
-  const minLeft = selection.x + 32 - bar.width, maxLeft = selection.x + selection.width - 32;
-  const leftsFor = (rowTop: number, rowBottom: number) => {
+  const leftsFor = (rowTop: number, rowBottom: number, band: SelectionToolsPlacementInput['obstacles']) => {
     const lefts = new Set<number>();
     for (const slide of [0, -reach / 2, reach / 2, -reach, reach]) lefts.add(Math.round(clampLeft(centerX - bar.width / 2 + slide)));
     for (let step = 0; step <= 8; step++) lefts.add(Math.round(clampLeft(minLeft + (maxLeft - minLeft) * step / 8)));
     // Just clear of each card in the row — the selected ones too, so a bar held inside can sit beside a short row.
-    for (const rect of [...obstacles, ...(input.members ?? [])]) {
-      if (rect.y >= rowBottom || rect.y + rect.height <= rowTop) continue;
+    for (let i = 0; i < band.length; i++) {
+      const rect = band[i];
       lefts.add(Math.round(clampLeft(rect.x + rect.width + 4)));
       lefts.add(Math.round(clampLeft(rect.x - bar.width - 4)));
+    }
+    if (input.members) {
+      for (let i = 0; i < input.members.length; i++) {
+        const rect = input.members[i];
+        if (rect.y >= rowBottom || rect.y + rect.height <= rowTop) continue;
+        lefts.add(Math.round(clampLeft(rect.x + rect.width + 4)));
+        lefts.add(Math.round(clampLeft(rect.x - bar.width - 4)));
+      }
     }
     return [...lefts].filter(left => !(left + bar.width - 16 < selection.x + 16 || left + 16 > selection.x + selection.width - 16));
   };
@@ -227,12 +242,13 @@ export function computeSelectionToolsPlacement(input: SelectionToolsPlacementInp
   for (const side of ['above', 'below'] as const) {
     if (!fits[side]) continue;
     const row = boxFor(0, tops[side], side);
-    for (const left of leftsFor(row.y, row.y + row.height)) {
+    const band = bandObstacles(row.y, row.y + row.height);
+    for (const left of leftsFor(row.y, row.y + row.height, band)) {
       const box = boxFor(left, tops[side], side);
       if (!clearOfIslands(box)) continue;
       const deviation = Math.abs(arrowFor(left) - (centerX - left));
       // Covered area decides; then a centred arrow, then the shortest slide, then above before below (spec order).
-      const covered = cost(box);
+      const covered = cost(box, band);
       const score = covered * 1000 + deviation * 10 + Math.abs(left - centred) * .1 + (side === 'below' ? 1 : 0);
       if (!best || score < best.score) best = { left, side, score, covered };
     }
@@ -262,12 +278,13 @@ export function computeSelectionToolsPlacement(input: SelectionToolsPlacementInp
     let pinned = { left: centred, top: topLimit, score: Infinity, covered: 0, hidden: 0 };
     rows.forEach((top, preference) => {
       const clamped = Math.max(topLimit, Math.min(canvas.height - edge - bar.height, top));
-      for (const left of [centred, ...leftsFor(clamped, clamped + bar.height)]) {
+      const band = bandObstacles(clamped, clamped + bar.height);
+      for (const left of [centred, ...leftsFor(clamped, clamped + bar.height, band)]) {
         const box = boxFor(left, clamped, 'pinned');
         if (inside && (box.x < selection.x || box.x + box.width > selection.x + selection.width || !clearOfIslands(box))) continue;
         // An island is the last thing to cover; then the cheapest (other cards and the selection's own words), then the
         // top row, then the shortest slide.
-        const covered = cost(box), hidden = memberCost(box);
+        const covered = cost(box, band), hidden = memberCost(box);
         const score = (clearOfIslands(box) ? 0 : 1e12) + (covered + hidden) * 1000 + preference * 100 + Math.abs(left - centred) * .1;
         if (score < pinned.score) pinned = { left, top: clamped, score, covered, hidden };
       }

@@ -16,8 +16,21 @@ import { XImportService } from './x-import';
 import { translateEnglish, translationSettingsFromEnv } from '../src/english-translation';
 import { clearTranslationSettings, describeTranslationSettings, readStoredTranslationSettings, resolveTranslationSettings, writeTranslationSettings, type TranslationCipher, type TranslationSettingsResponse } from './translation-settings';
 import { clearMediaTools, parseMediaTools, readMediaTools, writeMediaTools, type MediaToolSettings, type MediaToolsResponse, type MediaToolsStatus } from './media-tools';
-import { extractWebArticle } from '../src/web-article';
 import { fetchWebPage } from './web-page';
+
+async function loadExtractWebArticle(): Promise<(html: string, url: string) => unknown> {
+  // In the bundled Electron dist-native directory, load the lazily split CJS chunk on first web import
+  // so ~700 KB of linkedom/cssom/readability/turndown is never parsed during app cold start.
+  const lazyChunk = path.join(__dirname, 'web-article.cjs');
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = (typeof require === 'function' ? require(lazyChunk) : await import(lazyChunk)) as { extractWebArticle: (html: string, url: string) => unknown };
+    return mod.extractWebArticle;
+  } catch {
+    const mod = await import('../src/web-article');
+    return mod.extractWebArticle;
+  }
+}
 
 /**
  * Lifecycle and IPC for the canvas desktop services: video library, X import,
@@ -183,7 +196,9 @@ export function register(handle: IpcHandle, selectDirectory: (title: string) => 
   handle('fetch-web-page', async (input: unknown) => {
     if (typeof input !== 'string' || !input.trim()) return null;
     const page = await fetchWebPage(input);
-    return page ? extractWebArticle(page.html, page.url) : null;
+    if (!page) return null;
+    const extract = await loadExtractWebArticle();
+    return extract(page.html, page.url);
   });
   handle('video-import-submit', input => video.submit(input));
   handle('video-import-local', input => video.submitLocal(input));

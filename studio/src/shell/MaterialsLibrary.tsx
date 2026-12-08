@@ -55,7 +55,7 @@ function KindIcon({ data }: { data: CardData }) {
 }
 
 /** 列表右侧的元信息：时长、位置、稿次、篇幅、张数（§6.2 第 8 项）。 */
-function itemMeta(node: BoardNode, board: Board, contained: number): string {
+function itemMeta(node: BoardNode, nodesById: ReadonlyMap<string, BoardNode>, contained: number): string {
   const data = node.data;
   // The same length as the card shows (“约 1,600 字”), from the same function (KN-15).
   if (isArticle(data)) return approxCharacters(articleCharacters(data.body ?? ''));
@@ -65,7 +65,7 @@ function itemMeta(node: BoardNode, board: Board, contained: number): string {
     case 'quote': {
       const citation = data.citation;
       if (citation?.start !== undefined) return citation.end !== undefined && citation.end > citation.start ? `${timecode(citation.start)}–${timecode(citation.end)}` : timecode(citation.start);
-      const source = citation ? board.nodes.find(item => item.id === citation.nodeId) : undefined;
+      const source = citation ? nodesById.get(citation.nodeId) : undefined;
       const paragraph = citation?.textAnchor && source ? paragraphIndexAt(source.data.body, citation.textAnchor.from) : undefined;
       const location = citationLocationLabel(citation, paragraph);
       const sourceTitle = source?.data.title || citation?.title;
@@ -137,33 +137,44 @@ export default function MaterialsLibrary({ board, selectedIds, facet: controlled
     return sizes;
   }, [flowNodes]);
 
-  const { cards, counts, groups, frameImages, containedBy } = useMemo(() => {
-    const cards = board.nodes.filter(node => node.data.kind !== 'frame');
-    const frames = board.nodes.filter(node => node.data.kind === 'frame');
+  const { cards, counts, groups, frameImages, containedBy, nodesById } = useMemo(() => {
+    const cards: BoardNode[] = [];
+    const frames: BoardNode[] = [];
+    const nodesById = new Map<string, BoardNode>();
+    for (const node of board.nodes) {
+      nodesById.set(node.id, node);
+      if (node.data.kind === 'frame') frames.push(node); else cards.push(node);
+    }
     const counts: Record<Facet, number> = { source: 0, quote: 0, mine: 0, image: 0 };
-    for (const node of cards) { const value = cardFacet(node.data); if (value) counts[value]++; }
-    const containedBy = new Map<string, number>();
-    for (const frame of frames) containedBy.set(frame.id, cards.filter(node => frameContainsCard(frame, node, measurements)).length);
+    const containedBy = new Map<string, number>(frames.map(frame => [frame.id, 0]));
     // Fold only images, as before. An overlapping image appears under the first
     // containing tray once; this is a directory view, never a stored membership.
     const frameImages = new Map<string, BoardNode[]>(frames.map(frame => [frame.id, []]));
     const foldedImages = new Set<string>();
-    for (const image of cards.filter(node => node.data.kind === 'image')) {
-      const owner = frames.find(frame => frameContainsCard(frame, image, measurements));
-      if (owner) { frameImages.get(owner.id)!.push(image); foldedImages.add(image.id); }
+    for (const node of cards) {
+      const value = cardFacet(node.data);
+      if (value) counts[value]++;
+      let imageOwner: BoardNode | undefined;
+      for (const frame of frames) {
+        if (!frameContainsCard(frame, node, measurements)) continue;
+        containedBy.set(frame.id, (containedBy.get(frame.id) ?? 0) + 1);
+        if (!imageOwner && node.data.kind === 'image') imageOwner = frame;
+      }
+      if (imageOwner) { frameImages.get(imageOwner.id)!.push(node); foldedImages.add(node.id); }
     }
     const groups: Record<Facet, BoardNode[]> = { source: [], quote: [], mine: [], image: [] };
     for (const card of cards) { const value = cardFacet(card.data); if (value && !foldedImages.has(card.id)) groups[value].push(card); }
     groups.mine.sort((a, b) => Number(b.data.kind === 'draft') - Number(a.data.kind === 'draft'));
     groups.image = [...frames.filter(frame => (containedBy.get(frame.id) ?? 0) > 0 || frame.data.title), ...groups.image];
-    return { cards, counts, groups, frameImages, containedBy };
+    return { cards, counts, groups, frameImages, containedBy, nodesById };
   }, [board, measurements]);
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const activeFacet = FACETS.find(item => item.id === facet);
   const renderItem = (node: BoardNode, child = false) => {
-    const current = selectedIds.includes(node.id);
+    const current = selectedSet.has(node.id);
     const title = itemTitle(node.data);
-    const meta = itemMeta(node, board, containedBy.get(node.id) ?? 0);
+    const meta = itemMeta(node, nodesById, containedBy.get(node.id) ?? 0);
     return <button key={node.id} type="button"
       className={`library-item${current ? ' is-current' : ''}${node.data.kind === 'quote' ? ' is-quote' : ''}${child ? ' is-child' : ''}`}
       data-card-id={node.id} title={`${title}\n单击定位到画布，双击${current ? '或按 Enter ' : ''}打开`}

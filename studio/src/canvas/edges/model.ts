@@ -181,8 +181,9 @@ export function edgeEmphasis(records: readonly Pick<FieldEdgeRecord, 'id' | 'dat
   const walk = (start: Iterable<string>, links: Map<string, Pick<FieldEdgeRecord, 'id' | 'data'>[]>, next: (record: Pick<FieldEdgeRecord, 'data'>) => string) => {
     const queue = [...start];
     const visited = new Set(queue);
-    while (queue.length) {
-      const id = queue.shift()!;
+    let head = 0;
+    while (head < queue.length) {
+      const id = queue[head++];
       for (const record of links.get(id) ?? []) {
         lit.add(record.id);
         const other = next(record);

@@ -30,6 +30,57 @@ const placementBounds = (nodes: readonly BoardNode[], measurements: CardMeasurem
 
 const CARD_GAP = 32;
 
+const GRID_CELL = 320;
+const GRID_BIAS = 1_048_576;
+const GRID_STRIDE = 2_097_152;
+
+/** Lightweight 2D uniform spatial hash grid for O(1) expected-time padded box overlap queries. */
+class SpatialBoxGrid {
+  private cells = new Map<number, CardBounds[]>();
+  private readonly gap: number;
+  constructor(boxes: readonly CardBounds[], gap = CARD_GAP) {
+    this.gap = gap;
+    for (const box of boxes) this.insert(box);
+  }
+  insert(box: CardBounds): void {
+    const x0 = Math.floor((box.x - this.gap) / GRID_CELL);
+    const x1 = Math.floor((box.x + box.width + this.gap) / GRID_CELL);
+    const y0 = Math.floor((box.y - this.gap) / GRID_CELL);
+    const y1 = Math.floor((box.y + box.height + this.gap) / GRID_CELL);
+    for (let cx = x0; cx <= x1; cx++) {
+      const base = (cx + GRID_BIAS) * GRID_STRIDE;
+      for (let cy = y0; cy <= y1; cy++) {
+        const key = base + (cy + GRID_BIAS);
+        let bucket = this.cells.get(key);
+        if (!bucket) { bucket = []; this.cells.set(key, bucket); }
+        bucket.push(box);
+      }
+    }
+  }
+  conflicts(candidate: CardBounds): boolean {
+    const x0 = Math.floor(candidate.x / GRID_CELL);
+    const x1 = Math.floor((candidate.x + candidate.width) / GRID_CELL);
+    const y0 = Math.floor(candidate.y / GRID_CELL);
+    const y1 = Math.floor((candidate.y + candidate.height) / GRID_CELL);
+    const g = this.gap;
+    for (let cx = x0; cx <= x1; cx++) {
+      const base = (cx + GRID_BIAS) * GRID_STRIDE;
+      for (let cy = y0; cy <= y1; cy++) {
+        const bucket = this.cells.get(base + (cy + GRID_BIAS));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const box = bucket[i];
+          if (candidate.x < box.x + box.width + g
+            && candidate.x + candidate.width + g > box.x
+            && candidate.y < box.y + box.height + g
+            && candidate.y + candidate.height + g > box.y) return true;
+        }
+      }
+    }
+    return false;
+  }
+}
+
 function positiveSize(...values: (number | undefined)[]): number {
   return values.find(value => typeof value === 'number' && Number.isFinite(value) && value > 0)!;
 }
@@ -253,10 +304,11 @@ function spiralSearch(start: { x: number; y: number }, size: { width: number; he
     && box.y < start.y + size.height + reach && box.y + box.height > start.y - reach;
   const nearby = occupied.filter(near);
   const nearbyTrays = trays.filter(box => near({ ...box, y: box.y - LABEL_BAND, height: box.height + LABEL_BAND }));
+  const grid = nearby.length > 16 ? new SpatialBoxGrid(nearby) : null;
   let fallback: { x: number; y: number } | null = null;
   for (const offset of offsets) {
     const candidate = { x: start.x + offset.x, y: start.y + offset.y, width: size.width, height: size.height };
-    if (conflicts(candidate, nearby) || crossesTray(candidate, nearbyTrays)) continue;
+    if ((grid ? grid.conflicts(candidate) : conflicts(candidate, nearby)) || (nearbyTrays.length && crossesTray(candidate, nearbyTrays))) continue;
     if (!view || inside(view, candidate)) return { x: candidate.x, y: candidate.y };
     fallback ??= { x: candidate.x, y: candidate.y };
   }
@@ -284,17 +336,29 @@ export function placeAtPointer(node: BoardNode, existing: BoardNode[], point: { 
   if (node.data.kind === 'frame') return { ...node, position: start };
   // Only the size: getCardBounds also returns the node's own (stale) position, which must not override the candidate's.
   const { width, height } = placementBounds([node], measurements, bounds)[0];
-  const size = { width, height };
   const occupied = occupiedBounds(existing, [node], measurements, bounds);
   const trays = trayBounds(existing, [node], measurements);
-  const taken = (candidate: { x: number; y: number }) => conflicts({ ...candidate, ...size }, occupied) || crossesTray({ ...candidate, ...size }, trays);
-  if (!taken(start)) return { ...node, position: start };
-  const offsets = spiralOffsets(40).filter(offset => offset.x >= 0 && offset.y >= 0);
-  for (const offset of offsets) {
-    const candidate = { x: start.x + offset.x, y: start.y + offset.y };
-    if (!taken(candidate)) return { ...node, position: candidate };
+  const reach = 40 * PLACEMENT_GRID + CARD_GAP;
+  const near = (box: CardBounds) => box.x < start.x + width + reach && box.x + box.width > start.x - CARD_GAP
+    && box.y < start.y + height + reach && box.y + box.height > start.y - CARD_GAP;
+  const nearby = occupied.filter(near);
+  const nearbyTrays = trays.filter(box => near({ ...box, y: box.y - LABEL_BAND, height: box.height + LABEL_BAND }));
+  const grid = nearby.length > 16 ? new SpatialBoxGrid(nearby) : null;
+  const taken = (x: number, y: number) => {
+    const c = { x, y, width, height };
+    return (grid ? grid.conflicts(c) : conflicts(c, nearby)) || (nearbyTrays.length > 0 && crossesTray(c, nearbyTrays));
+  };
+  if (!taken(start.x, start.y)) return { ...node, position: start };
+  const offsets = spiralOffsets(40);
+  for (let i = 0; i < offsets.length; i++) {
+    const offset = offsets[i];
+    if (offset.x < 0 || offset.y < 0) continue;
+    const cx = start.x + offset.x, cy = start.y + offset.y;
+    if (!taken(cx, cy)) return { ...node, position: { x: cx, y: cy } };
   }
-  return placeCards([{ ...node, position: start }], existing, { origin: start, measurements, bounds })[0];
+  const allOccupied = [...occupied, ...blockedTrays(trays)];
+  const rightEdge = allOccupied.reduce((right, box) => Math.max(right, box.x + box.width + CARD_GAP), start.x);
+  return { ...node, position: { x: rightEdge, y: start.y } };
 }
 
 interface OccupancyGrid { x: number; y: number; cell: number; columns: number; rows: number; prefix: Int32Array }
@@ -539,16 +603,18 @@ export function placeCards(nodes: BoardNode[], existing: BoardNode[], options: C
   const incomingIds = new Set(nodes.map(node => node.id));
   const occupied = existing.filter(node => node.data.kind !== 'frame' && !incomingIds.has(node.id));
   const takenBounds = placementBounds(occupied, measurements, options.bounds);
+  const grid = new SpatialBoxGrid(takenBounds);
   const origin = { x: Number.isFinite(options.origin.x) ? options.origin.x : 0, y: Number.isFinite(options.origin.y) ? options.origin.y : 0 };
   const offsetsBySize = new Map<string, { x: number; y: number }[]>();
+  const cursorBySize = new Map<string, number>();
   let rightEdge = takenBounds.reduce((right, box) => Math.max(right, box.x + box.width + CARD_GAP), origin.x);
 
   return nodes.map((node, index) => {
     const size = placementBounds([node], measurements, options.bounds)[0];
     let position = { ...origin };
     if (node.data.kind !== 'frame' && !(index === 0 && options.preserveFirst && !options.bounds)) {
-      const candidate = { ...position, width: size.width, height: size.height };
-      if (conflicts(candidate, takenBounds)) {
+      const candidate = { x: position.x, y: position.y, width: size.width, height: size.height };
+      if (grid.conflicts(candidate)) {
         const key = `${size.width}:${size.height}`;
         let offsets = offsetsBySize.get(key);
         if (!offsets) {
@@ -562,12 +628,24 @@ export function placeCards(nodes: BoardNode[], existing: BoardNode[], options: C
             || (a.x < 0 ? 1 : 0) - (b.x < 0 ? 1 : 0) || a.y - b.y || a.x - b.x);
           offsetsBySize.set(key, offsets);
         }
-        const free = offsets.find(offset => !conflicts({ ...candidate, x: origin.x + offset.x, y: origin.y + offset.y }, takenBounds));
-        position = free ? { x: origin.x + free.x, y: origin.y + free.y } : { x: rightEdge, y: origin.y };
+        // Monotonic cursor: takenBounds only grows, so offsets skipped for an earlier identical size stay blocked.
+        let cursor = cursorBySize.get(key) ?? 0;
+        let found: { x: number; y: number } | undefined;
+        while (cursor < offsets.length) {
+          const off = offsets[cursor];
+          if (!grid.conflicts({ x: origin.x + off.x, y: origin.y + off.y, width: size.width, height: size.height })) {
+            found = off;
+            cursor++;
+            break;
+          }
+          cursor++;
+        }
+        cursorBySize.set(key, cursor);
+        position = found ? { x: origin.x + found.x, y: origin.y + found.y } : { x: rightEdge, y: origin.y };
       }
     }
     if (node.data.kind !== 'frame') {
-      takenBounds.push({ ...position, width: size.width, height: size.height });
+      grid.insert({ x: position.x, y: position.y, width: size.width, height: size.height });
       rightEdge = Math.max(rightEdge, position.x + size.width + CARD_GAP);
     }
     return { ...node, position };

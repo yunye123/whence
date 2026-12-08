@@ -1,4 +1,4 @@
-import type { CardKind, Workspace } from './model';
+import type { BoardNode, CardKind, Workspace } from './model';
 import { getSourceUrl } from './media-source';
 
 export type SearchScope = 'workspace' | 'board';
@@ -18,20 +18,40 @@ export interface WorkspaceSearchHit {
 /** 一张卡片在“原文位置”里最多列出几处命中，多出的写成“还有 N 处”（DLG-02）。 */
 export const MAX_SPOTS = 3;
 
-interface SearchText {
-  field: SearchField; text: string; folded: string; starts: Uint32Array; ends: Uint32Array;
-  boundaries: readonly number[]; time?: number;
+interface OffsetMap {
+  folded: string;
+  starts: Uint32Array;
+  ends: Uint32Array;
+  boundaries: ArrayLike<number>;
 }
+
+interface SearchText {
+  field: SearchField;
+  text: string;
+  folded: string;
+  time?: number;
+  offsets?: OffsetMap;
+}
+
 interface SearchCard {
   boardId: string; boardTitle: string; nodeId: string; kind: CardKind; title: string;
   order: number; texts: readonly SearchText[];
+  allFolded: string;
+  bloom0: number;
+  bloom1: number;
 }
-export type WorkspaceSearchIndex = { readonly cards: readonly SearchCard[] };
+export type WorkspaceSearchIndex = {
+  readonly cards: readonly SearchCard[];
+  postings?: ReadonlyMap<number, number[]>;
+};
 interface SearchMatch { card: SearchCard; text: SearchText; terms: number; matched: readonly string[] }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const priorities: Record<SearchField, number> = { title: 7, body: 6, citation: 5, transcript: 4, originalTranscript: 3, tags: 2, source: 1 };
 const excerptLength = 160;
+
+/** Characters strictly invariant under NFKC, NFC, and 1:1 under toLowerCase (no combining marks, surrogates, fullwidth, or ligatures). */
+const FAST_PLAIN = /^[\x00-\x7f\u4e00-\u9fff\u3001-\u3002\u3008-\u3011\u2014\u2018\u2019\u201c\u201d\u2026·]*$/;
 
 function compareMatches(a: Pick<SearchMatch, 'text' | 'terms'>, b: Pick<SearchMatch, 'text' | 'terms'>): number {
   return Number(b.text.field === 'title') - Number(a.text.field === 'title') || b.terms - a.terms || priorities[b.text.field] - priorities[a.text.field];
@@ -39,11 +59,36 @@ function compareMatches(a: Pick<SearchMatch, 'text' | 'terms'>, b: Pick<SearchMa
 
 // Query and indexed text use the same Unicode compatibility and case rules.
 function fold(value: string): string {
-  return value.normalize('NFKC').toLowerCase();
+  return FAST_PLAIN.test(value) ? value.toLowerCase() : value.normalize('NFKC').toLowerCase();
 }
 
-function snapshotText(field: SearchField, text: string | undefined, time?: number): SearchText | undefined {
-  if (!text?.trim()) return undefined;
+function addBloom(str: string, mask: [number, number]): void {
+  let m0 = mask[0], m1 = mask[1];
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    if (c <= 32) continue;
+    const h = Math.imul(c, 2654435761) >>> 0;
+    const bit = h & 63;
+    if (bit < 32) m0 |= 1 << bit; else m1 |= 1 << (bit - 32);
+  }
+  mask[0] = m0;
+  mask[1] = m1;
+}
+
+function buildOffsetMap(text: string): OffsetMap {
+  if (FAST_PLAIN.test(text)) {
+    const len = text.length;
+    const starts = new Uint32Array(len);
+    const ends = new Uint32Array(len);
+    const boundaries = new Uint32Array(len + 1);
+    for (let i = 0; i < len; i++) {
+      starts[i] = i;
+      ends[i] = i + 1;
+      boundaries[i] = i;
+    }
+    boundaries[len] = len;
+    return { folded: text.toLowerCase(), starts, ends, boundaries };
+  }
   let normalizedText = '';
   const starts: number[] = [], ends: number[] = [], boundaries = [0];
   for (const { segment, index } of graphemes.segment(text)) {
@@ -65,9 +110,6 @@ function snapshotText(field: SearchField, text: string | undefined, time?: numbe
       composedStarts.push(starts[index]); composedEnds.push(ends[index + segment.length - 1]);
     }
   }
-  // Lowercase the whole string because Greek final sigma depends on context.
-  // Default Unicode lowercase expansions (e.g. İ -> i + dot) retain the same
-  // original grapheme; contextual sigma changes content, never its length.
   const loweredStarts: number[] = [], loweredEnds: number[] = [];
   let normalizedOffset = 0;
   for (const character of composedText) {
@@ -76,36 +118,114 @@ function snapshotText(field: SearchField, text: string | undefined, time?: numbe
     }
     normalizedOffset += character.length;
   }
-  return Object.freeze({ field, text, folded: composedText.toLowerCase(), starts: Uint32Array.from(loweredStarts), ends: Uint32Array.from(loweredEnds), boundaries: Object.freeze(boundaries), ...(Number.isFinite(time) ? { time } : {}) });
+  return {
+    folded: composedText.toLowerCase(),
+    starts: Uint32Array.from(loweredStarts),
+    ends: Uint32Array.from(loweredEnds),
+    boundaries,
+  };
+}
+
+function ensureOffsets(entry: SearchText): OffsetMap {
+  if (!entry.offsets) entry.offsets = buildOffsetMap(entry.text);
+  return entry.offsets;
+}
+
+function snapshotText(field: SearchField, text: string | undefined, time?: number): SearchText | undefined {
+  if (!text?.trim()) return undefined;
+  return {
+    field,
+    text,
+    folded: fold(text),
+    ...(Number.isFinite(time) ? { time } : {}),
+  };
+}
+
+interface CachedNodeIndex {
+  texts: readonly SearchText[];
+  allFolded: string;
+  bloom0: number;
+  bloom1: number;
+  kind: CardKind;
+  title: string;
+}
+const nodeIndexCache = new WeakMap<BoardNode['data'], CachedNodeIndex>();
+
+function indexNodeData(data: BoardNode['data']): CachedNodeIndex {
+  const hit = nodeIndexCache.get(data);
+  if (hit) return hit;
+  const texts: SearchText[] = [];
+  const add = (field: SearchField, value: string | undefined, time?: number) => {
+    const text = snapshotText(field, value, time);
+    if (text) texts.push(text);
+  };
+  add('title', data.title);
+  // 正文按 LF 规范化后建索引，命中位置与阅读正文（K9-13）同一口径。
+  add('body', data.body?.includes('\r') ? data.body.replace(/\r\n?/g, '\n') : data.body);
+  add('citation', data.citation?.text);
+  add('citation', data.citation?.title);
+  if (data.transcript?.length) {
+    for (const line of data.transcript) {
+      add('transcript', line.text, line.start);
+      add('transcript', line.translation, line.start);
+      add('originalTranscript', line.originalText, line.start);
+    }
+  }
+  if (data.tags?.length) add('tags', data.tags.join(' · '));
+  const source = data.sourceUrl === '' ? '' : getSourceUrl(data);
+  if (source && (source.startsWith('http://') || source.startsWith('https://') || /^https?:\/\//i.test(source))) add('source', source);
+
+  const mask: [number, number] = [0, 0];
+  let allFolded = '';
+  for (let i = 0; i < texts.length; i++) {
+    const f = texts[i].folded;
+    addBloom(f, mask);
+    allFolded += (i ? '\u0000' : '') + f;
+  }
+  const built: CachedNodeIndex = { texts, allFolded, bloom0: mask[0], bloom1: mask[1], kind: data.kind, title: data.title };
+  nodeIndexCache.set(data, built);
+  return built;
+}
+
+function addPostings(allFolded: string, cardIndex: number, postings: Map<number, number[]>): void {
+  const seen = new Set<number>();
+  for (let i = 0; i + 1 < allFolded.length; i++) {
+    const a = allFolded.charCodeAt(i), b = allFolded.charCodeAt(i + 1);
+    if (a <= 32 || b <= 32) continue;
+    const gram = (a << 16) | b;
+    if (seen.has(gram)) continue;
+    seen.add(gram);
+    let list = postings.get(gram);
+    if (!list) { list = []; postings.set(gram, list); }
+    list.push(cardIndex);
+  }
 }
 
 /** Capture searchable text only; subsequent workspace edits never change this index. */
 export function createWorkspaceSearchIndex(workspace: Workspace): WorkspaceSearchIndex {
   const cards: SearchCard[] = [];
   for (const board of workspace.boards) {
+    const boardId = board.id, boardTitle = board.title;
     for (const node of board.nodes) {
-      const texts: SearchText[] = [];
-      const add = (field: SearchField, value: string | undefined, time?: number) => {
-        const text = snapshotText(field, value, time);
-        if (text) texts.push(text);
-      };
-      add('title', node.data.title);
-      // 正文按 LF 规范化后建索引，命中位置与阅读正文（K9-13）同一口径。
-      add('body', node.data.body?.replace(/\r\n?/g, '\n'));
-      add('citation', node.data.citation?.text);
-      add('citation', node.data.citation?.title);
-      for (const line of node.data.transcript ?? []) {
-        add('transcript', line.text, line.start);
-        add('transcript', line.translation, line.start);
-        add('originalTranscript', line.originalText, line.start);
-      }
-      add('tags', node.data.tags?.join(' · '));
-      const source = node.data.sourceUrl === '' ? '' : getSourceUrl(node.data);
-      if (/^https?:\/\//i.test(source)) add('source', source);
-      cards.push(Object.freeze({ boardId: board.id, boardTitle: board.title, nodeId: node.id, kind: node.data.kind, title: node.data.title, order: cards.length, texts: Object.freeze(texts) }));
+      const cached = indexNodeData(node.data);
+      cards.push({
+        boardId, boardTitle, nodeId: node.id, kind: cached.kind, title: cached.title,
+        order: cards.length, texts: cached.texts, allFolded: cached.allFolded,
+        bloom0: cached.bloom0, bloom1: cached.bloom1,
+      });
     }
   }
-  return Object.freeze({ cards: Object.freeze(cards) });
+  return { cards };
+}
+
+function ensurePostings(index: WorkspaceSearchIndex): ReadonlyMap<number, number[]> | undefined {
+  if (index.cards.length < 64) return undefined;
+  if (!index.postings) {
+    const postings = new Map<number, number[]>();
+    for (let i = 0; i < index.cards.length; i++) addPostings(index.cards[i].allFolded, i, postings);
+    index.postings = postings;
+  }
+  return index.postings;
 }
 
 function boundaryAtOrBefore(boundaries: ArrayLike<number>, position: number): number {
@@ -139,9 +259,13 @@ function lowerBound(values: ArrayLike<number>, position: number): number {
 }
 
 /** 最早出现的那个词：摘要以它为锚。 */
-function anchorOf(text: SearchText, tokens: readonly string[]): { token: string; position: number } {
-  const matches = tokens.map(token => ({ token, position: text.folded.indexOf(token) })).filter(match => match.position >= 0);
-  return matches.reduce((earliest, match) => match.position < earliest.position ? match : earliest);
+function anchorOf(folded: string, tokens: readonly string[]): { token: string; position: number } {
+  let bestToken = tokens[0], bestPos = Infinity;
+  for (const token of tokens) {
+    const pos = folded.indexOf(token);
+    if (pos >= 0 && pos < bestPos) { bestPos = pos; bestToken = token; }
+  }
+  return { token: bestToken, position: bestPos };
 }
 
 /**
@@ -149,8 +273,9 @@ function anchorOf(text: SearchText, tokens: readonly string[]): { token: string;
  * 截断处加“…”，没有截断的段首、段尾不加。
  */
 function excerpt(text: SearchText, tokens: readonly string[], at?: { token: string; position: number }): Pick<WorkspaceSearchHit, 'excerpt' | 'ranges' | 'bodyStart' | 'bodyEnd'> {
-  const anchor = at ?? anchorOf(text, tokens);
-  const matchStart = text.starts[anchor.position], matchEnd = text.ends[anchor.position + anchor.token.length - 1];
+  const map = ensureOffsets(text);
+  const anchor = at ?? anchorOf(map.folded, tokens);
+  const matchStart = map.starts[anchor.position], matchEnd = map.ends[anchor.position + anchor.token.length - 1];
   const body = text.field === 'body';
   const lineStart = body ? text.text.lastIndexOf('\n', Math.max(0, matchStart - 1)) + 1 : 0;
   const lineBreak = body ? text.text.indexOf('\n', matchEnd) : -1;
@@ -159,21 +284,21 @@ function excerpt(text: SearchText, tokens: readonly string[], at?: { token: stri
   let end = Math.min(lineEnd, Math.max(start + excerptLength, matchEnd));
   // 命中靠近段尾时，正文摘要不再往前补字：面板只显示两行，补出来的上文会把命中挤出可见范围。
   if (!body) start = Math.max(lineStart, Math.min(start, end - excerptLength));
-  start = boundaryAtOrBefore(text.boundaries, start);
-  end = boundaryAtOrAfter(text.boundaries, end);
+  start = boundaryAtOrBefore(map.boundaries, start);
+  end = boundaryAtOrAfter(map.boundaries, end);
   const leading = start > lineStart ? '…' : '', trailing = end < lineEnd ? '…' : '';
   const ranges: { start: number; end: number }[] = [];
   // Scan only the visible normalized window, keeping large transcripts and
   // common one-character queries from producing unbounded highlight arrays.
-  const foldedStart = lowerBound(text.starts, start);
+  const foldedStart = lowerBound(map.starts, start);
   let foldedEnd = foldedStart;
-  while (foldedEnd < text.ends.length && text.ends[foldedEnd] <= end) foldedEnd++;
-  const visible = text.folded.slice(foldedStart, foldedEnd);
+  while (foldedEnd < map.ends.length && map.ends[foldedEnd] <= end) foldedEnd++;
+  const visible = map.folded.slice(foldedStart, foldedEnd);
   for (const token of tokens) {
     let position = visible.indexOf(token);
     while (position >= 0) {
-      const originalStart = text.starts[foldedStart + position];
-      const originalEnd = text.ends[foldedStart + position + token.length - 1];
+      const originalStart = map.starts[foldedStart + position];
+      const originalEnd = map.ends[foldedStart + position + token.length - 1];
       ranges.push({ start: originalStart - start + leading.length, end: originalEnd - start + leading.length });
       position = visible.indexOf(token, position + 1);
     }
@@ -197,11 +322,12 @@ const REFERENCE_LINE = /^\s*(?:\[来源[:：][^\]\n]*\]\(field:\/\/[^)\s]*\)\s*)
  */
 function spotsOf(card: SearchCard, text: SearchText, matched: readonly string[]): { total: number; spots: Spot[] } {
   if (text.field === 'body') {
-    const anchor = anchorOf(text, matched);
+    const map = ensureOffsets(text);
+    const anchor = anchorOf(map.folded, matched);
     const spots: Spot[] = [];
     let total = 0, lastLine = -1;
-    for (let position = anchor.position; position >= 0; position = text.folded.indexOf(anchor.token, position + 1)) {
-      const original = text.starts[position];
+    for (let position = anchor.position; position >= 0; position = map.folded.indexOf(anchor.token, position + 1)) {
+      const original = map.starts[position];
       const line = text.text.lastIndexOf('\n', Math.max(0, original - 1)) + 1;
       if (line === lastLine) continue;
       lastLine = line;
@@ -227,21 +353,60 @@ export function searchWorkspace(index: WorkspaceSearchIndex, query: string, opti
   if (!displayQuery) return { hits: [], total: 0, query: '' };
   const tokens = [...new Set(fold(displayQuery).split(/\s+/gu).filter(Boolean))];
   if (!tokens.length) return { hits: [], total: 0, query: displayQuery };
+
+  const qMask: [number, number] = [0, 0];
+  for (const token of tokens) addBloom(token, qMask);
+  const qm0 = qMask[0], qm1 = qMask[1];
+  const tokenCount = tokens.length;
+  const boardScope = options.scope === 'board';
+  const targetBoardId = options.boardId;
+
+  // Choose narrowest candidate posting list via 2-gram inverted index when available.
+  let candidateIndices: number[] | null = null;
+  const postings = ensurePostings(index);
+  if (postings) {
+    for (let ti = 0; ti < tokenCount; ti++) {
+      const tok = tokens[ti];
+      for (let i = 0; i + 1 < tok.length; i++) {
+        const gram = (tok.charCodeAt(i) << 16) | tok.charCodeAt(i + 1);
+        const list = postings.get(gram);
+        if (!list) return { hits: [], total: 0, query: displayQuery };
+        if (candidateIndices === null || list.length < candidateIndices.length) candidateIndices = list;
+      }
+    }
+  }
+
   const matches: SearchMatch[] = [];
-  for (const card of index.cards) {
-    if (options.scope === 'board' && card.boardId !== options.boardId) continue;
-    const found = new Set<string>();
+  const totalCandidates = candidateIndices ? candidateIndices.length : index.cards.length;
+  for (let idx = 0; idx < totalCandidates; idx++) {
+    const card = index.cards[candidateIndices ? candidateIndices[idx] : idx];
+    if (boardScope && card.boardId !== targetBoardId) continue;
+    // Fast O(1) 64-bit bloom prefilter rejects non-matching cards in 2 bit ops.
+    if ((card.bloom0 & qm0) !== qm0 || (card.bloom1 & qm1) !== qm1) continue;
+    // Fast whole-card AND verification before per-field scoring.
+    let allPresent = true;
+    for (let ti = 0; ti < tokenCount; ti++) {
+      if (!card.allFolded.includes(tokens[ti])) { allPresent = false; break; }
+    }
+    if (!allPresent) continue;
+
     let best: Pick<SearchMatch, 'text' | 'terms' | 'matched'> | undefined;
-    for (const text of card.texts) {
-      const terms = tokens.filter(token => text.folded.includes(token));
-      for (const token of terms) found.add(token);
-      if (!terms.length) continue;
-      const match = { text, terms: terms.length, matched: terms };
+    for (let i = 0; i < card.texts.length; i++) {
+      const text = card.texts[i];
+      let matched: string[] | undefined;
+      for (let ti = 0; ti < tokenCount; ti++) {
+        if (text.folded.includes(tokens[ti])) {
+          if (!matched) matched = [];
+          matched.push(tokens[ti]);
+        }
+      }
+      if (!matched) continue;
+      const match = { text, terms: matched.length, matched };
       if (!best || compareMatches(match, best) < 0) best = match;
     }
-    if (found.size === tokens.length && best) matches.push({ card, ...best });
+    if (best) matches.push({ card, ...best });
   }
-  matches.sort((a, b) => compareMatches(a, b) || Number(b.card.boardId === options.boardId) - Number(a.card.boardId === options.boardId) || a.card.order - b.card.order);
+  matches.sort((a, b) => compareMatches(a, b) || Number(b.card.boardId === targetBoardId) - Number(a.card.boardId === targetBoardId) || a.card.order - b.card.order);
   const limit = options.limit === undefined || !Number.isFinite(options.limit) ? 80 : Math.max(0, Math.floor(options.limit));
   // 一张卡片可以在“原文位置”里列出几处（每处一条），limit 按条数算；total 仍是命中的卡片数。
   const hits: WorkspaceSearchHit[] = [];

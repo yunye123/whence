@@ -49,11 +49,30 @@ export function cubicPath(curve: Cubic): string {
   return `M${round(p0.x)} ${round(p0.y)}C${round(c1.x)} ${round(c1.y)} ${round(c2.x)} ${round(c2.y)} ${round(p1.x)} ${round(p1.y)}`;
 }
 
+const routeLengthCache = new WeakMap<Point[], { lengths: Float64Array; total: number }>();
+
+function routeMetrics(points: Point[]): { lengths: Float64Array; total: number } {
+  let cached = routeLengthCache.get(points);
+  if (!cached) {
+    const count = Math.max(0, points.length - 1);
+    const lengths = new Float64Array(count);
+    let total = 0;
+    for (let i = 0; i < count; i++) {
+      const len = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+      lengths[i] = len;
+      total += len;
+    }
+    cached = { lengths, total };
+    routeLengthCache.set(points, cached);
+  }
+  return cached;
+}
+
 export function cubicAt(curve: Cubic, t: number): Point {
   if (curve.routePoints) {
     const points = curve.routePoints;
-    const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
-    let distance = Math.min(1, Math.max(0, t)) * lengths.reduce((a, b) => a + b, 0);
+    const { lengths, total } = routeMetrics(points);
+    let distance = Math.min(1, Math.max(0, t)) * total;
     for (let i = 0; i < lengths.length; i++) {
       if (distance <= lengths[i] || i === lengths.length - 1) {
         const fraction = lengths[i] ? distance / lengths[i] : 0;
@@ -80,16 +99,6 @@ export function cubicTangentAt(curve: Cubic, t: number): Point {
   const y = 3 * u * u * (c1.y - p0.y) + 6 * u * t * (c2.y - c1.y) + 3 * t * t * (p1.y - c2.y);
   const length = Math.hypot(x, y);
   return length < 1e-6 ? { x: 1, y: 0 } : { x: x / length, y: y / length };
-}
-
-/** 采样得到的包围盒（控制点凸包内，足够用来做粗筛）。 */
-export function cubicBounds(curve: Cubic, samples = 16): Box {
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (let i = 0; i <= samples; i++) {
-    const p = cubicAt(curve, i / samples);
-    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-  }
-  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 export function sidePoint(box: Box, side: Side): Point {
