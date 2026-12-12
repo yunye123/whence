@@ -13,6 +13,7 @@ import { VIDEO_IMPORT_TERMINAL, type VideoImportInput, type VideoImportStage, ty
 import { readingLines } from './transcript-sentences';
 import { TRANSCRIBE_STARTING, transcribeProgressMessage } from './transcribe-progress';
 import { IMPORT_MEDIA_GATES, missingToolsMessage, TRANSCRIPTION_GATES, YT_DLP_DOWNLOAD_GATES } from './transcription-readiness';
+import { DOWNLOAD_WAITING } from '../../shared/media-progress';
 
 interface TaskRecord extends VideoImportTask { key: string; localFile?: string; sourceOnly?: boolean }
 export interface VideoImportServiceOptions {
@@ -28,6 +29,10 @@ export interface VideoImportServiceOptions {
 const active = (task: VideoImportTask) => !VIDEO_IMPORT_TERMINAL.has(task.status);
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 4096);
 const now = () => new Date().toISOString();
+function interruptedMessage(task: TaskRecord) {
+  if (task.assetId) return '上次运行已中断，重试会复用已保存的视频。';
+  return task.localFile ? '上次运行已中断，可重试导入本机视频。' : '上次运行已中断，视频尚未入库，重试时会重新下载。';
+}
 function requiredText(value: unknown, label: string, limit: number): string {
   if (typeof value !== 'string' || !value.trim() || value.length > limit || value.includes('\0')) throw new Error(`${label}无效或过长。`);
   return value;
@@ -43,7 +48,9 @@ export class VideoImportService {
   private controllers = new Map<string, AbortController>();
   private stoppingTasks = new Map<string, Promise<void>>();
   private localUploads = new Map<string, Promise<void>>();
-  private running = false;
+  // Only one look-ahead slot. Its download may overlap ASR, but media processing must wait.
+  private preparingId?: string;
+  private transcribingId?: string;
   private closing = false;
   private closePromise: Promise<void> | undefined;
   private lastPersistedAt = 0;
@@ -72,7 +79,7 @@ export class VideoImportService {
           requiredText(record.key, '链接标识', 10_000); requiredText(record.url, '链接', 10_000);
           if (!['queued', 'downloading', 'processing', 'media-ready', 'transcribing', 'completed', 'failed', 'cancelled', 'interrupted'].includes(record.status) || !Number.isSafeInteger(record.attempt) || record.attempt < 1 || service.tasks.has(record.id)) throw new Error('视频导入任务记录不完整或重复，请保留资料库并恢复备份。');
           // A prior process cannot still own this queue. Completed assets stay reusable.
-          if (active(record)) { record.status = 'interrupted'; record.message = '上次运行已中断；重试会复用已下载的视频。'; record.updatedAt = now(); }
+          if (active(record)) { record.status = 'interrupted'; record.message = interruptedMessage(record); record.updatedAt = now(); }
           service.tasks.set(record.id, record);
         }
       }
@@ -82,7 +89,7 @@ export class VideoImportService {
   }
 
   get projectId() { return this.store.state.id; }
-  get hasActiveTasks() { return this.running || this.queue.length > 0 || this.controllers.size > 0; }
+  get hasActiveTasks() { return this.queue.length > 0 || this.controllers.size > 0; }
   get libraryState(): ProjectState { return this.store.state; }
   projectForMedia(projectId: string): ProjectStore | undefined { return projectId === this.projectId ? this.store : undefined; }
   ownsDirectory(directory: string): boolean { return path.resolve(directory).toLowerCase() === this.store.directory.toLowerCase(); }
@@ -156,7 +163,9 @@ export class VideoImportService {
   async retry(taskId: string): Promise<VideoImportTask> {
     if (this.closing) throw new Error('应用正在退出，请重新打开后重试。');
     const task = this.task(taskId);
+    if (active(task)) return this.publicTask(task);
     await this.stoppingTasks.get(task.id);
+    if (this.closing) throw new Error('应用正在退出，请重新打开后重试。');
     if (active(task)) return this.publicTask(task);
     const sourceOnly = task.sourceOnly || (task.status === 'completed' && task.platform === 'X' && this.needsXPostText(this.taskSource(task)));
     if (task.status === 'completed' && !sourceOnly) return this.publicTask(task);
@@ -174,7 +183,7 @@ export class VideoImportService {
     this.closing = true;
     this.queue = [];
     try {
-      for (const task of this.tasks.values()) if (active(task)) this.update(task, { status: 'interrupted', message: '应用已关闭；重新打开后可继续，已下载的视频已保留。' });
+      for (const task of this.tasks.values()) if (active(task)) this.update(task, { status: 'interrupted', message: interruptedMessage(task) });
     } catch (error) { this.failPersistence(error); }
     for (const controller of this.controllers.values()) controller.abort();
     await Promise.allSettled(this.stoppingTasks.values());
@@ -259,12 +268,11 @@ export class VideoImportService {
   }
 
   private async pump() {
-    if (this.running || this.closing) return;
-    this.running = true;
     try {
-      while (this.queue.length && !this.closing) {
+      while (this.queue.length && !this.closing && !this.preparingId) {
         const task = this.task(this.queue.shift()!);
         if (task.status !== 'queued') continue;
+        this.preparingId = task.id;
         const controller = new AbortController(); this.controllers.set(task.id, controller);
         let stopped!: () => void;
         this.stoppingTasks.set(task.id, new Promise<void>(resolve => { stopped = resolve; }));
@@ -275,13 +283,32 @@ export class VideoImportService {
           const status = this.closing ? 'interrupted' : controller.signal.aborted ? 'cancelled' : 'failed';
           const detail = errorText(error);
           this.update(task, { status, error: status === 'failed' ? detail : undefined,
-            message: status === 'interrupted' ? '上次运行已中断；重试会复用已下载的视频。' : status === 'cancelled' ? (task.assetId ? '已取消，已下载的视频已保留。' : '已取消下载。') : task.sourceOnly ? `原帖正文尚未补齐；原视频记录与逐字稿已保留：${detail}` : (task.assetId ? `视频已保存，逐字稿未完成：${detail}` : `视频导入失败：${detail}`) });
-        } finally { this.controllers.delete(task.id); this.stoppingTasks.delete(task.id); stopped(); }
+            message: status === 'interrupted' ? interruptedMessage(task) : status === 'cancelled' ? (task.assetId ? '已取消，已下载的视频已保留。' : '已取消下载。') : task.sourceOnly ? `原帖正文尚未补齐；原视频记录与逐字稿已保留：${detail}` : (task.assetId ? `视频已保存，逐字稿未完成：${detail}` : `视频导入失败：${detail}`) });
+        } finally {
+          if (this.preparingId === task.id) this.preparingId = undefined;
+          if (this.transcribingId === task.id) this.transcribingId = undefined;
+          this.controllers.delete(task.id); this.stoppingTasks.delete(task.id); stopped();
+        }
       }
     } catch (error) {
       // Disk errors must be visible; never report an unsaved background task as complete.
       this.failPersistence(error);
-    } finally { this.running = false; }
+    }
+  }
+
+  private async waitForTranscription(task: TaskRecord, signal: AbortSignal, downloaded = false) {
+    this.checkAbort(signal);
+    const previous = this.transcribingId && this.stoppingTasks.get(this.transcribingId);
+    if (!previous) return;
+    if (downloaded) this.update(task, { status: 'queued', progress: 0, message: DOWNLOAD_WAITING });
+    // Cancelling a prefetched item must release its temporary file without waiting for another job.
+    await new Promise<void>(resolve => {
+      const done = () => { signal.removeEventListener('abort', done); resolve(); };
+      signal.addEventListener('abort', done, { once: true });
+      if (signal.aborted) done();
+      void previous.then(done);
+    });
+    this.checkAbort(signal);
   }
 
   private async importImages(task: TaskRecord, source: { id: string }, downloaded: { imageFiles?: string[]; source: Partial<XVideoSource>; description?: string }, signal: AbortSignal) {
@@ -419,6 +446,8 @@ export class VideoImportService {
     let sourceWarning: string | undefined;
     const cache: { tools?: Awaited<ReturnType<typeof detectTools>> } = {};
     this.checkAbort(signal);
+    if (asset || task.localFile || task.sourceOnly) await this.waitForTranscription(task, signal);
+    this.checkAbort(signal);
     if (task.sourceOnly && !asset) throw new Error('已下载的视频文件已缺失，暂不能只补正文；未重新下载视频。');
     if (asset) {
       this.update(task, { assetId: asset.id, sourceId: asset.sourceId, reused: true, message: '已找到同链接视频，复用本机素材。' });
@@ -430,6 +459,7 @@ export class VideoImportService {
       }
     } else if (task.localFile) {
       const prep = await this.gap(signal, IMPORT_MEDIA_GATES, cache);
+      this.checkAbort(signal);
       if (prep) { this.update(task, { status: 'failed', message: prep, error: prep }); return; }
       const file = path.resolve(task.localFile), directory = path.resolve(this.store.directory, 'cache', 'local-inputs');
       if (path.dirname(file) !== directory || !/^[a-f0-9]{64}\.(mp4|webm|mov|m4v|ogv)$/.test(path.basename(file))) throw new Error('本机视频记录无效，请重新粘贴视频。');
@@ -443,6 +473,7 @@ export class VideoImportService {
       // Douyin and Xiaohongshu keep their hidden-window download and the error text that path already uses.
       if (task.platform === 'B站' || task.platform === 'YouTube') {
         const gap = await this.gap(signal, YT_DLP_DOWNLOAD_GATES, cache);
+        this.checkAbort(signal);
         if (gap) { this.update(task, { status: 'failed', message: gap, error: gap }); return; }
       }
       this.progress(task, 'downloading', 0, '正在解析视频链接');
@@ -457,6 +488,7 @@ export class VideoImportService {
         onProgress: (progress, message) => this.progress(task, 'downloading', progress, message),
       });
       try {
+        await this.waitForTranscription(task, signal, true);
         this.checkAbort(signal);
         if (downloaded.imageFiles?.length) {
           await this.importImages(task, source, downloaded, signal);
@@ -464,6 +496,7 @@ export class VideoImportService {
         }
         this.progress(task, 'processing', 0, '视频已下载，正在准备播放画面');
         const prep = await this.gap(signal, IMPORT_MEDIA_GATES, cache);
+        this.checkAbort(signal);
         if (prep) { this.update(task, { status: 'failed', message: prep, error: prep }); return; }
         const imported = await (this.options.importMedia || importMedia)(downloaded.filePath, this.store.directory, this.mediaOptions(task, signal));
         this.checkAbort(signal);
@@ -495,6 +528,7 @@ export class VideoImportService {
       this.update(task, { status: 'completed', progress: 100, message: withSourceWarning('已复用本机视频与逐字稿。'), card: this.card(task, asset), asr: { engine: existing.engine, device: existing.device, elapsedSeconds: existing.elapsedSeconds } }); return;
     }
     const tools = cache.tools ?? await this.checkedTools(signal);
+    this.checkAbort(signal);
     const gap = missingToolsMessage(tools.checks, TRANSCRIPTION_GATES);
     if (gap) {
       const message = `视频已在画布上，还不能转写。${gap}`;
@@ -502,6 +536,9 @@ export class VideoImportService {
       return;
     }
     this.progress(task, 'transcribing', 0, TRANSCRIBE_STARTING);
+    this.transcribingId = task.id;
+    this.preparingId = undefined;
+    void this.pump();
     const result = await (this.options.transcribeMedia || transcribeMedia)(asset, this.store.directory, tools, {
       // CORE-12: “转写中 0:12 / 2:41”, never the device, batch size or a raw GPU error.
       signal, onProgress: (progress, message) => this.progress(task, 'transcribing', progress, transcribeProgressMessage(message, asset.durationMs / 1000)),

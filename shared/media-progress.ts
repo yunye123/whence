@@ -1,4 +1,5 @@
 export const PREVIEW_LABEL = '转码中';
+export const DOWNLOAD_WAITING = '已下载，等待上一条转写结束。';
 
 export function previewWithoutDuration(message: string) {
   return message.startsWith(`${PREVIEW_LABEL} `) && !message.includes('/');
@@ -9,6 +10,7 @@ export function importPhaseLabel(task: { status: string; message: string }): str
   if (task.status === 'downloading' && task.message.startsWith(PREVIEW_LABEL)) {
     return previewWithoutDuration(task.message) ? task.message : PREVIEW_LABEL;
   }
+  if (task.status === 'queued' && task.message === DOWNLOAD_WAITING) return '已下载，等待处理';
   return undefined;
 }
 

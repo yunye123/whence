@@ -27,6 +27,7 @@ test('video v2: six mutually exclusive status slots and archive transcription ac
     [{ data: { ...film.data, videoImport: { ...task, status: 'downloading' as const, progress: 34 } } }, '下载中 34%'],
     [{ data: { ...film.data, videoImport: { ...task, status: 'downloading' as const, message: '转码中 12:00 / 30:00', progress: 40 } } }, '转码中 40%'],
     [{ data: { ...film.data, videoImport: { ...task, status: 'downloading' as const, message: '转码中 1:25', progress: importStageProgress('processing', 0, '转码中 1:25') } } }, '转码中 1:25'],
+    [{ data: { ...film.data, videoImport: { ...task, status: 'queued' as const, message: '已下载，等待上一条转写结束。', progress: importStageProgress('queued', 0) } } }, '已下载，等待处理'],
     [{ data: { ...film.data, videoImport: { ...task, status: 'failed' as const } } }, '导入未完成'],
     [{ board: { ...board, transcriptionMessage: () => '正在生成逐字稿' } }, '正在生成逐字稿'],
     [{}, '逐字稿 23 句'],
