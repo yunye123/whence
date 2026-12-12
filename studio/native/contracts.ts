@@ -1,4 +1,5 @@
 import type { ProjectState } from '../../shared/types';
+import type { AgentReply, ShareRead } from '../shared/agent-read';
 import type { Board, BoardNode, CardData } from '../src/model';
 import type { DirectoryChoice, StoredMedia, BoardOpenResult, BoardOpenedResult } from './board-storage';
 import type { XImportResult, XImportRequest } from '../shared/x-import';
@@ -98,9 +99,9 @@ export interface FieldMediaToolsAPI {
 export interface FieldWebPageAPI {
   fetch(url: string): Promise<{ title: string; body: string } | null>;
 }
-export interface FieldAgentBoardRequest { boardId: string; method: 'GET' | 'PUT'; body: string }
+export interface FieldAgentBoardRequest { boardId: string; method: 'GET' | 'PUT'; body: string; share?: ShareRead }
 export interface FieldAgentBoardAPI {
-  onRequest(callback: (request: FieldAgentBoardRequest) => Promise<{ status: number; body: string }> | { status: number; body: string }): () => void;
+  onRequest(callback: (request: FieldAgentBoardRequest) => Promise<AgentReply> | AgentReply): () => void;
 }
 declare global { interface Window { fieldVideoImports?: FieldVideoImportsAPI; fieldBoardStorage?: FieldBoardStorageAPI; fieldLocalFiles?: FieldLocalFilesAPI; fieldFileExport?: FieldFileExportAPI; fieldXImports?: FieldXImportsAPI; fieldPdf?: FieldPdfAPI; fieldTranslate?: FieldTranslateAPI; fieldTranslationSettings?: FieldTranslationSettingsAPI; fieldMediaTools?: FieldMediaToolsAPI; fieldWebPage?: FieldWebPageAPI; fieldAgentBoard?: FieldAgentBoardAPI } }
 

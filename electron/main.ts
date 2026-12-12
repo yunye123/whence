@@ -7,7 +7,7 @@ import { ProjectStore } from './store';
 import { detectTools, importMedia, transcribeMedia } from './media';
 import { missingToolsMessage, TRANSCRIPTION_GATES } from '../studio/native/transcription-readiness';
 import { followAppearance, savedAppearance, windowGround } from '../studio/native/window-appearance';
-import { registerAgentPort, startAgentBoardServer } from '../studio/native/agent-board-server';
+import { registerAgentPort, startAgentBoardServer, type AgentBoardReply } from '../studio/native/agent-board-server';
 import { serveLocalMediaRange } from '../studio/native/range-response';
 import * as canvasDesktop from '../studio/native/canvas-desktop';
 import type { Asset, CanvasItem, Job, ProjectState } from '../shared/types';
@@ -155,25 +155,25 @@ async function requestFlush() {
   });
 }
 
-const agentReplies = new Map<string, (status: number, body: string) => void>();
+const agentReplies = new Map<string, (reply: AgentBoardReply) => void>();
 let closeAgentBoard: () => Promise<void> = async () => {};
 function listenForAgentReplies() {
-  ipcMain.on('field-agent-board:reply', (event, requestId: unknown, status: unknown, body: unknown) => {
+  ipcMain.on('field-agent-board:reply', (event, requestId: unknown, status: unknown, body: unknown, media?: AgentBoardReply['media']) => {
     if (!window || event.sender !== window.webContents || typeof requestId !== 'string' || typeof status !== 'number' || typeof body !== 'string') return;
     const done = agentReplies.get(requestId);
     if (!done) return;
     agentReplies.delete(requestId);
-    done(status, body);
+    done({ status, body, media });
   });
 }
 async function openAgentLink() {
   listenForAgentReplies();
-  const server = await startAgentBoardServer((boardId, method, body) => new Promise(resolve => {
+  const server = await startAgentBoardServer((boardId, method, body, share) => new Promise(resolve => {
     if (!window || window.isDestroyed()) { resolve({ status: 503, body: '{"error":"来处窗口还没准备好。"}' }); return; }
     const requestId = uuid();
     const timer = setTimeout(() => { agentReplies.delete(requestId); resolve({ status: 503, body: '{"error":"来处还没有打开这张画布。"}' }); }, 5000);
-    agentReplies.set(requestId, (status, text) => { clearTimeout(timer); resolve({ status, body: text }); });
-    window.webContents.send('field-agent-board:request', requestId, boardId, method, body);
+    agentReplies.set(requestId, reply => { clearTimeout(timer); resolve(reply); });
+    window.webContents.send('field-agent-board:request', requestId, boardId, method, body, share);
   }));
   closeAgentBoard = server.close;
   const token = process.env.CANVAS_LAUNCH_TOKEN;

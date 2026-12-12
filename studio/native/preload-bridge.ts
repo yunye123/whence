@@ -50,9 +50,9 @@ export function exposeVideoImports(): void {
   contextBridge.exposeInMainWorld('fieldWebPage', webPage);
   const agentBoard: FieldAgentBoardAPI = {
     onRequest(callback) {
-      const listener = (_event: unknown, requestId: unknown, boardId: unknown, method: unknown, body: unknown) => {
-        Promise.resolve(callback({ boardId: String(boardId), method: method === 'PUT' ? 'PUT' : 'GET', body: typeof body === 'string' ? body : '' })).then(
-          result => ipcRenderer.send('field-agent-board:reply', requestId, result.status, result.body),
+      const listener = (_event: unknown, requestId: unknown, boardId: unknown, method: unknown, body: unknown, share?: import('../shared/agent-read').ShareRead) => {
+        Promise.resolve(callback({ boardId: String(boardId), method: method === 'PUT' ? 'PUT' : 'GET', body: typeof body === 'string' ? body : '', share })).then(
+          result => ipcRenderer.send('field-agent-board:reply', requestId, result.status, result.body, result.media),
           error => ipcRenderer.send('field-agent-board:reply', requestId, 500, JSON.stringify({ error: error instanceof Error ? error.message : '没有读成。' })),
         );
       };

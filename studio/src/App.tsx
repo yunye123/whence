@@ -209,7 +209,7 @@ function Studio() {
 
   // --- The canvas's own events, the window's keys and focus, search ---
   useVideoTaskRecovery({video:videoTasks,workspace,workspaceRef,readOnlyRef,readOnly,notify});
-  useAgentBoardSync({workspaceRef,readOnlyRef,setNext,notify});
+  useAgentBoardSync({workspaceRef,readOnlyRef,setNext,notify,pushHistory});
   const {onNodesChange,onEdgesChange,onSelectionChange,connectCards,onConnect,onConnectEnd,onNodeDragStart,onNodeDragStop,onCanvasKey,onCanvasDrop}=useCanvasHandlers({boardRef,workspaceRef,readOnlyRef,modal,contextMenu,inspectedId:focusedId,selectedIds,effectiveTool,measurements,flow,changeBoard,pushHistory,notify,openCard,addQuote,importFiles,setSelectedIds,setSelectedEdgeIds,setMeasurements,smartSnap,setSnapGuides,movingCardIds,snapBypass,captionRulesRef});
   usePaneMarquee({enabled:effectiveTool==='select'&&!!board,flow,flowStore});
   useDialogFocus({modal,modalHost});

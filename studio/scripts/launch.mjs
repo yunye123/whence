@@ -71,7 +71,7 @@ try {
   if (productionRoot) await fs.access(path.join(productionRoot, 'index.html'));
   if (nativeEntryArg) await fs.access(path.resolve(nativeEntryArg));
   await assertPortAvailable();
-  const vitePath = path.join(legacyRoot, 'node_modules/vite/dist/node/index.js');
+  const vitePath = fileURLToPath(import.meta.resolve('vite'));
   await fs.access(vitePath).catch(() => { throw new Error('缺少现有 Vite 依赖。请确认项目根目录 node_modules 完整；启动器不会自动安装。'); });
   const { createServer, preview } = await import(pathToFileURL(vitePath).href);
   const token = randomUUID();
@@ -102,13 +102,16 @@ try {
       });
     });
     vite.middlewares.use('/agent/boards', (request, response) => {
-      if (request.method !== 'GET' && request.method !== 'PUT') { response.statusCode = 405; response.setHeader('Allow', 'GET, PUT'); response.end('只接受读取和写入。'); return; }
+      if (request.method !== 'GET' && request.method !== 'PUT' && request.method !== 'HEAD') { response.statusCode = 405; response.setHeader('Allow', 'GET, HEAD, PUT'); response.end('只接受读取和写入。'); return; }
       if (!agentPort) { response.statusCode = 503; response.setHeader('Content-Type', 'text/plain; charset=utf-8'); response.end('来处窗口还没准备好。请先打开来处，再读取这个链接。'); return; }
       const headers = { host: `127.0.0.1:${agentPort}` };
+      if (request.headers.range) headers.range = request.headers.range;
       if (request.headers['content-type']) headers['content-type'] = request.headers['content-type'];
       if (request.headers['content-length']) headers['content-length'] = request.headers['content-length'];
       const proxy = http.request({ hostname: '127.0.0.1', port: agentPort, method: request.method, path: request.originalUrl && request.originalUrl.startsWith('/agent/boards') ? request.originalUrl : `/agent/boards${request.url && request.url.startsWith('/') ? request.url : `/${request.url || ''}`}`, headers }, upstream => {
         response.writeHead(upstream.statusCode || 502, upstream.headers);
+        response.once('close', () => upstream.destroy());
+        upstream.on('error', () => response.destroy());
         upstream.pipe(response);
       });
       proxy.on('error', () => {

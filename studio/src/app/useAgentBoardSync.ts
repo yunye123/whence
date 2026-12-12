@@ -1,13 +1,15 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import type { Workspace } from '../model';
+import type { Board, Workspace } from '../model';
 import { agentBoardError, agentBoardLink, agentBoardView, applyAgentEdit } from '../agent-board';
+import { readShare, writeShare } from '../agent-share';
 
 /** Answers a local agent from the open canvas. Nothing is copied out to another file. */
-export function useAgentBoardSync({ workspaceRef, readOnlyRef, setNext, notify }: {
+export function useAgentBoardSync({ workspaceRef, readOnlyRef, setNext, notify, pushHistory }: {
   workspaceRef: RefObject<Workspace | null>;
   readOnlyRef: RefObject<boolean>;
   setNext: (next: Workspace) => void;
   notify: (message: string) => void;
+  pushHistory: (board: Board) => void;
 }): void {
   const notifyRef = useRef(notify);
   const setNextRef = useRef(setNext);
@@ -18,6 +20,17 @@ export function useAgentBoardSync({ workspaceRef, readOnlyRef, setNext, notify }
     if (!api) return;
     return api.onRequest(request => {
       const workspace = workspaceRef.current;
+      if (request.share) {
+        if (request.method === 'GET') return readShare(workspace, request.boardId, request.share, window.location.origin);
+        if (!workspace || readOnlyRef.current) return { status: 409, body: '{"error":"窗口暂时只读，没有写入。"}' };
+        const change = writeShare(workspace, request.boardId, request.share, request.body);
+        if ('status' in change) return change;
+        const { before, after } = change;
+        pushHistory(before);
+        setNextRef.current({ ...workspace, boards: workspace.boards.map(item => item === before ? after : item) });
+        notifyRef.current(`智能体已修改「${after.title}」，可在该画布撤销。`);
+        return { status: 200, body: JSON.stringify({ ok: true, updatedAt: after.updatedAt }) };
+      }
       const board = workspace?.boards.find(item => item.id === request.boardId);
       const link = linkFor(request.boardId);
       if (!board) return { status: 404, body: JSON.stringify(agentBoardError(link, '没有这张画布。')) };
@@ -36,7 +49,7 @@ export function useAgentBoardSync({ workspaceRef, readOnlyRef, setNext, notify }
       notifyRef.current('已写入本地智能体整理的画布');
       return { status: 200, body: JSON.stringify(agentBoardView(nextBoard, link)) };
     });
-  }, [readOnlyRef, workspaceRef]);
+  }, [readOnlyRef, workspaceRef, pushHistory]);
 }
 
 function linkFor(boardId: string): string {
