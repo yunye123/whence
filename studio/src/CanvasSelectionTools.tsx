@@ -779,6 +779,7 @@ export default function CanvasSelectionTools(props: CanvasSelectionToolsProps) {
       readOnly, tool,
       canConnect: candidates.length > 0,
       onOpen: () => onOpen(single.id),
+      onCopyLink: board?.copyCardLink && (() => board.copyCardLink?.(single.id)),
       onExcerptTranscript: single.data.kind === 'video' ? () => { board?.addQuote(single.id, single.data.transcript ?? []); } : undefined,
       onView: onViewSelected || onViewCard ? () => view(single.id) : undefined,
       onConnect: () => openDialog('connect', single.id),

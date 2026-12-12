@@ -104,6 +104,14 @@
   }
   dialog.inspector-dialog > header .inspector-icon-button:hover { background: var(--bg-hover); color: var(--fg-1); }
   dialog.inspector-dialog button:disabled { opacity: 1; }
+  dialog.agent-link-dialog { width: 448px; }
+  .agent-link-dialog p, .agent-link-dialog small { display: block; color: var(--fg-2); font-size: var(--fs-ui); margin: 4px 0 0; }
+  .agent-link-dialog .agent-link-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0 0 16px; }
+  .agent-link-dialog label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-ctl); margin-bottom: 10px; }
+  .agent-link-dialog label:has(:checked) { background: var(--bg-hover); border-color: var(--fg-2); }
+  .agent-link-dialog input[type="radio"] { flex: none; margin: 4px 0; accent-color: var(--fg-1); }
+  .agent-link-dialog footer { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
+  .agent-link-dialog footer .btn--line { margin-right: auto; }
 
   /* ---- 按钮的零权重兜底（§6.1）：button.css 落地后以它为准，这里只保证对话框里不会出现无样式按钮 ---- */
   :where(.modal, dialog.inspector-dialog) :where(.btn) {

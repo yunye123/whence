@@ -1,7 +1,8 @@
-import { Check, CircleAlert, FolderOpen, LayoutPanelTop, ListTree, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen, Redo2, Undo2, Upload, Video } from 'lucide-react';
+import { Check, CircleAlert, FolderOpen, LayoutPanelTop, Link2, ListTree, LoaderCircle, Lock, PanelLeftClose, PanelLeftOpen, Redo2, Undo2, Upload, Video } from 'lucide-react';
 import type { Board } from '../model';
 import type { CanvasView, SaveStatus } from '../app/types';
 import { saveFailureCopy } from './StatusBanners';
+import { canShareLocally, copyAgentLink } from '../app/copy-agent-link';
 
 export interface TopBarProps {
   board: Board;
@@ -103,6 +104,7 @@ export default function TopBar({ board, readOnly, saveStatus, saveError, sidebar
           <button type="button" className={`seg__item${view === 'canvas' ? ' active' : ''}`} aria-pressed={view === 'canvas'} onClick={() => onViewChange('canvas')}><LayoutPanelTop size={14} strokeWidth={1.75} aria-hidden="true" /><span>画布</span></button>
           <button type="button" className={`seg__item${view === 'outline' ? ' active' : ''}`} aria-pressed={view === 'outline'} onClick={() => onViewChange('outline')}><ListTree size={14} strokeWidth={1.75} aria-hidden="true" /><span>大纲</span></button>
         </div>
+        {canShareLocally() && <button type="button" className="icon-btn" aria-label="复制画布链接" title="复制画布链接 · 只读或允许编辑" onClick={() => copyAgentLink(board.id)}><Link2 size={17} strokeWidth={1.75} aria-hidden="true" /></button>}
         <button type="button" className="btn btn--line export-trigger" aria-label="导出作品" onClick={() => onOpenExport()}><Upload size={16} strokeWidth={1.75} aria-hidden="true" /><span>导出</span></button>
       </div>
     </header>

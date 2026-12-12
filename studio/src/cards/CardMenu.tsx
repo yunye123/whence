@@ -4,7 +4,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useStoreApi } from '@xyflow/react';
-import { Copy, Focus, MoreHorizontal, PanelRightOpen, Scaling, TextQuote, Trash2, Ungroup } from 'lucide-react';
+import { Copy, Focus, Link2, MoreHorizontal, PanelRightOpen, Scaling, TextQuote, Trash2, Ungroup } from 'lucide-react';
 import type { CardData } from '../model';
 import { ThreadIcon } from '../icons/field-icons';
 import { quoteDisplayTitle } from '../source-location';
@@ -270,6 +270,7 @@ export interface CardMenuActions {
   canConnect?: boolean;
   /** Same as a double click: open this card's panel. Available in a read-only window. */
   onOpen?: () => void;
+  onCopyLink?: () => void;
   /** Video only: excerpt every transcript line with the existing addQuote. */
   onExcerptTranscript?: () => void;
   onView?: () => void;
@@ -304,6 +305,7 @@ export function cardMenuEntries(data: Pick<CardData, 'kind' | 'transcript' | 'vi
   const locked = (entry: ActionMenuItem): ActionMenuItem => readOnly ? { ...entry, disabled: true, reason: READ_ONLY_REASON, title: READ_ONLY_TITLE } : entry;
   const entries: ActionMenuEntry[] = [];
   if (actions.onOpen) entries.push({ id: 'open', label: '打开', icon: <PanelRightOpen size={16} />, onSelect: actions.onOpen });
+  if (actions.onCopyLink && !frame) entries.push({ id: 'copy-link', label: '复制卡片链接', title: '只分享这张卡片，供本机智能体读取或编辑', icon: <Link2 size={16} />, onSelect: actions.onCopyLink });
   if (data.kind === 'video' && actions.onExcerptTranscript) {
     const block = excerptBlock(data, readOnly);
     const excerpt: ActionMenuItem = { id: 'excerpt-transcript', label: '摘录全部逐字稿到画布', icon: <TextQuote size={16} />, onSelect: actions.onExcerptTranscript };
@@ -378,6 +380,7 @@ export function CardMenu({ id, data, board, activate, openCard, menuOpen, setMen
     readOnly: board.readOnly,
     tool: board.tool,
     onOpen: () => openCard(),
+    onCopyLink: board.copyCardLink && (() => board.copyCardLink?.(id)),
     onExcerptTranscript: data.kind === 'video' ? () => { board.addQuote(id, data.transcript ?? []); } : undefined,
     onView: () => { requestCardCommand(id, 'view'); },
     onConnect: () => { requestCardCommand(id, 'connect'); },

@@ -19,6 +19,7 @@ import { pendingImport, sharedLinks, isXUrl } from './app/video-links';
 import { canvasAriaLabels } from './app/canvas-config';
 import { exportBoardPackage, exportBoardDirectory, exportBoardDraft } from './app/export-actions';
 import { useAgentBoardSync } from './app/useAgentBoardSync';
+import { AgentLinkDialog, canShareLocally, copyAgentLink } from './app/copy-agent-link';
 import { nodeSelector, focusCanvasStart } from './app/studio-dom';
 // Presentational shell and dialogs (state stays here, passed in as props).
 import { LoadErrorScreen, LoadingScreen } from './shell/RecoveryScreens';
@@ -477,6 +478,7 @@ function Studio() {
               onAddCard={kind=>addCard(kind,flow.screenToFlowPosition(contextMenu))}
               onImport={()=>{setModal('import');setContextMenu(null);}}
               onFit={()=>{void fitCanvas();setContextMenu(null);}}
+              onCopyLink={canShareLocally()?()=>{setContextMenu(null);void copyAgentLink(board.id);}:undefined}
               onClose={()=>setContextMenu(null)}
               onPaste={()=>{setContextMenu(null);void pasteFromMenu();}}
               readOnly={readOnly}
@@ -487,6 +489,7 @@ function Studio() {
               {pickerFrames.map(frame=><MenuItem key={frame.id} icon={<GroupIcon size={16}/>} label={frame.data.title||'未命名分组'} reason={frameCounts.has(frame.id)?`${frameCounts.get(frame.id)} 张`:undefined} onSelect={()=>moveCardIntoFrame(groupPicker.cardId,frame.id)}/>)}
             </Menu>
           )}
+          <AgentLinkDialog workspace={workspace} readOnly={readOnly}/>
           <Toasts busy={busy}/>
           {modal==='search'&&<Suspense fallback={<div className="busy-toast" role="status">正在打开搜索…</div>}><SearchDialog workspace={workspace} readOnly={readOnly||!!busy} onClose={()=>setModal(null)} onSelect={selectSearchHit} onCommand={runSearchCommand} onExtraCommand={command=>{if(command==='export')openExport();else setModal(command==='help'?'help':null);if(command==='outline')setView(current=>current==='outline'?'canvas':'outline');}}/></Suspense>}
           {modal&&modal!=='search'&&(

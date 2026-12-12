@@ -3,6 +3,7 @@ import type { Board } from '../model';
 import { citationLocationLabel, paragraphIndexAt } from '../source-location';
 import { frameContainsCard } from '../card-placement';
 import { EMPTY_IDS, NO_MARKS } from './studio-dom';
+import { canShareLocally, copyAgentLink } from './copy-agent-link';
 
 /**
  * What cards read from the board besides their own data (CORE-32: moved out of App.tsx unchanged): excerpt marks and
@@ -52,7 +53,9 @@ export function useCardExtras({board,boardRef,selectedIds,measurements,imageRati
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[board?.nodes,measurements,imageRatioVersion]);
   const frameCounts=useMemo(()=>new Map(frameCountKey?frameCountKey.split('|').map(entry=>{const at=entry.lastIndexOf('=');return [entry.slice(0,at),Number(entry.slice(at+1))] as const;}):[]),[frameCountKey]);
+  const boardId = board?.id;
   const cardExtras=useMemo(()=>({
+    copyCardLink:boardId && canShareLocally() ? (id:string)=>void copyAgentLink(boardId,id) : undefined,
     sourceParagraph,
     quoteLocation:(id:string)=>excerptIndex.locations.get(id),
     excerptMarks:(id:string)=>excerptIndex.marks.get(id)??NO_MARKS,
@@ -60,7 +63,7 @@ export function useCardExtras({board,boardRef,selectedIds,measurements,imageRati
     litSourceIds,
     frameMemberCount:(id:string)=>frameCounts.get(id),
     replaceMedia:readOnly?undefined:replaceMedia,
-  }),[excerptIndex,freshCardIds,frameCounts,litSourceIds,sourceParagraph,readOnly,replaceMedia]);
+  }),[boardId,excerptIndex,freshCardIds,frameCounts,litSourceIds,sourceParagraph,readOnly,replaceMedia]);
   const sourceNodeIds=useMemo(()=>{const previous=sourceIdsCache.current;const nodes=board?.nodes??[];if(previous.boardId===(board?.id??'')&&previous.ids.size===nodes.length&&nodes.every(node=>previous.ids.has(node.id)))return previous.ids;const ids=new Set(nodes.map(node=>node.id));sourceIdsCache.current={boardId:board?.id??'',ids};return ids;},[board?.id,board?.nodes]);
   return {cardExtras,frameCounts,sourceNodeIds};
 }

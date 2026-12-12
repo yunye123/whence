@@ -12,6 +12,7 @@ export interface BoardActions {
   xPostError?(id: string): string | undefined;
   deleteCard(id: string): void;
   duplicateCard(id: string): void;
+  copyCardLink?(id: string): void;
   addQuote(nodeId: string, lines: TranscriptLine[], position?: { x: number; y: number }, script?: TranscriptScript): boolean;
   addTextQuote(nodeId: string, range: { from: number; to: number; bodySnapshot?: string }): boolean;
   /** Return to a source; with a canvas in view the trace (§6.17) plays first. `origin` names the draft/footnote it started from. */
@@ -91,7 +92,7 @@ export function useBoard() { const value = useContext(BoardContext); if (!value)
 
 // Canvas cards do not subscribe to board text, positions or draft navigation.
 export type CardActions = Pick<BoardActions,
-  | 'updateCard' | 'openCard' | 'deleteCard' | 'duplicateCard' | 'addQuote' | 'focusSource'
+  | 'updateCard' | 'openCard' | 'deleteCard' | 'duplicateCard' | 'copyCardLink' | 'addQuote' | 'focusSource'
   | 'getMediaUrl' | 'getMediaStatus' | 'retryMedia' | 'activeVideo' | 'inspectedId' | 'playVideo'
   | 'videoPlaybackVersion' | 'getVideoPlayback' | 'bindVideoPlayer'
   | 'captureVideoPlayback' | 'restoreVideoPlayback'

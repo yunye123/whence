@@ -120,7 +120,7 @@ export default function ExportDialog({ board, busy, directoryAvailable, agentAva
     catch { notify(agentLink); }
   };
   const controls = format === 'script' ? <fieldset className="export-dialog__drafts" disabled={blocked}><legend>选择文稿</legend>{drafts.map(node => <label className="export-dialog__draft" key={node.id}><input type="radio" name={ids + '-draft'} checked={draft?.id === node.id} onChange={() => setDraftChoice({ boardId: board.id, id: node.id })}/><span><strong>{node.data.title || '未命名文稿'}</strong><small>{draftStage(node.data.draftVersions?.length ?? 0)} · {draftCharacterCount(node.data.body).toLocaleString('en-US')} 字</small></span></label>)}</fieldset>
-    : format === 'agent' ? <div className="export-dialog__details"><h3>智能体怎么用</h3><p>打开链接就能看到这张画布现在的内容，以及该怎么读取。</p><p>只有你要求修改时，它才按链接里的方法写回。</p><button type="button" className="btn btn--line" disabled={blocked || !agentLink} onClick={() => void copyAgentLink()}>复制链接</button></div>
+    : format === 'agent' ? <div className="export-dialog__details"><h3>智能体怎么用</h3><p>这是旧版本地地址，持有者可读取并写回整张画布。</p><p>如需只读、读取图片和视频，或随时停用链接，请用画布顶栏的“复制画布链接”。停用新链接不会影响这个旧地址。</p><button type="button" className="btn btn--line" disabled={blocked || !agentLink} onClick={() => void copyAgentLink()}>复制链接</button></div>
     : <div className="export-dialog__details"><h3>包含内容</h3><p>{active.detail}</p><p className="export-dialog__format-label">{active.label}</p></div>;
   const exportSelected = async () => {
     if (blocked || pending.current || reason(format)) return;

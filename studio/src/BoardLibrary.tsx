@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, DragEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowDownUp, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Download, Folder, FolderPlus, GripVertical, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowDownUp, ArrowUp, Check, ChevronDown, ChevronRight, Copy, Download, Folder, FolderPlus, GripVertical, Link2, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { Workspace, Board } from './model';
 import { addGroup, emptyTrash, moveBoard, purgeTrashedBoard, removeGroup, restoreBoard, sortBoards, trashBoard, TRASH_LIMIT } from './workspace-organization';
 import { isNative } from './native';
 import { showToast } from './shell/Toasts';
 import InspectorDialog from './InspectorDialog';
+import { canShareLocally, copyAgentLink } from './app/copy-agent-link';
 
 interface Props {
   workspace: Workspace;
@@ -227,6 +228,7 @@ export default function BoardLibrary({ workspace, disabled, onSwitch, onNew, onC
         <MenuItem icon={<Folder size={16} strokeWidth={1.75}/>} onClick={() => commit(current => removeGroup(current, menu.id!))}>移除分组，保留画布</MenuItem>
       </> : menuBoard ? <>
         <MenuItem icon={<Pencil size={16} strokeWidth={1.75}/>} onClick={() => renameDialog(menuBoard)}>重命名</MenuItem>
+        {canShareLocally() && <MenuItem icon={<Link2 size={16} strokeWidth={1.75}/>} title="供本机智能体读取或编辑" onClick={() => { closeMenu(false); copyAgentLink(menuBoard.id); }}>复制画布链接</MenuItem>}
         {onDuplicate && <MenuItem icon={<Copy size={16} strokeWidth={1.75}/>} onClick={() => { closeMenu(false); onDuplicate(menuBoard.id); }}>复制画布</MenuItem>}
         {onExport && <MenuItem icon={<Download size={16} strokeWidth={1.75}/>} onClick={() => { closeMenu(false); onExport(menuBoard.id); }}>导出…</MenuItem>}
         <div className="board-menu-rule" role="separator"/>

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { ClipboardPaste, Scan, Upload } from 'lucide-react';
+import { ClipboardPaste, Link2, Scan, Upload } from 'lucide-react';
 import { DraftIcon, GroupIcon, NoteIcon } from '../icons/field-icons';
 import { Menu, MenuItem, MenuSeparator, type MenuCloseReason } from '../components/Menu';
 import { keyOf } from '../components/shortcut-keys';
@@ -12,6 +12,7 @@ export interface CanvasContextMenuProps {
   onAddCard: (kind: 'note' | 'draft' | 'frame') => void;
   onImport: () => void;
   onFit: () => void;
+  onCopyLink?: () => void;
   /** Closes the menu. Without it the menu asks App to close through its page-level Escape (K9-4). */
   onClose?: () => void;
   /** “从剪贴板粘贴” through App's paste router; the item is hidden without it. */
@@ -26,7 +27,7 @@ const askAppToClose = () => window.dispatchEvent(new KeyboardEvent('keydown', { 
  * Right-click menu on the empty canvas (DESIGN_SYSTEM.md §6.21, CV-m1): portal on body, fixed 14px type,
  * role=menu with full keyboard support, flips at the viewport edges by its real size.
  */
-export default function CanvasContextMenu({ x, y, onAddCard, onImport, onFit, onClose, onPaste, readOnly = false }: CanvasContextMenuProps) {
+export default function CanvasContextMenu({ x, y, onAddCard, onImport, onFit, onCopyLink, onClose, onPaste, readOnly = false }: CanvasContextMenuProps) {
   const anchor = useMemo(() => ({ x, y }), [x, y]);
   const close = useCallback((reason: MenuCloseReason) => {
     if (onClose) onClose();
@@ -43,6 +44,7 @@ export default function CanvasContextMenu({ x, y, onAddCard, onImport, onFit, on
       {onPaste && <MenuItem icon={<ClipboardPaste size={16} strokeWidth={1.75}/>} label="从剪贴板粘贴" shortcut={keyOf('paste', 'Ctrl V')} disabled={readOnly} reason={locked} onSelect={() => onPaste()}/>}
       <MenuItem icon={<Upload size={16} strokeWidth={1.75}/>} label="导入素材…" disabled={readOnly} reason={locked} onSelect={() => onImport()}/>
       <MenuSeparator/>
+      {onCopyLink && <MenuItem icon={<Link2 size={16} strokeWidth={1.75}/>} label="复制画布链接" onSelect={onCopyLink}/>}
       <MenuItem icon={<Scan size={16} strokeWidth={1.75}/>} label="查看全部" shortcut={keyOf('fit', 'F')} onSelect={() => onFit()}/>
     </Menu>
   );
