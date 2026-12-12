@@ -3,7 +3,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { ProjectStore } from '../../electron/store';
-import { detectTools, importMedia, transcribeMedia } from '../../electron/media';
+import { detectTools, importMedia, transcribeMedia, type MediaOptions } from '../../electron/media';
 import type { Asset, ProjectState, Source, Transcript } from '../../shared/types';
 import { downloadVideo, normalizeVideoInput, xPostSourceFields, type DownloadOptions, type XVideoSource } from './download';
 import { imageNoteText, tidyImageText } from './page-media';
@@ -410,6 +410,10 @@ export class VideoImportService {
       transcript: transcript ? readingLines(transcript.segments, state.content.corrections) : undefined,
     };
   }
+  private mediaOptions(task: TaskRecord, signal: AbortSignal): MediaOptions {
+    return { signal, onProgress: (progress, message, previewPercent) =>
+      this.progress(task, 'processing', previewPercent ?? progress, message) };
+  }
   private async run(task: TaskRecord, signal: AbortSignal) {
     let asset = await this.reusableAsset(task);
     let sourceWarning: string | undefined;
@@ -430,7 +434,7 @@ export class VideoImportService {
       const file = path.resolve(task.localFile), directory = path.resolve(this.store.directory, 'cache', 'local-inputs');
       if (path.dirname(file) !== directory || !/^[a-f0-9]{64}\.(mp4|webm|mov|m4v|ogv)$/.test(path.basename(file))) throw new Error('本机视频记录无效，请重新粘贴视频。');
       this.progress(task, 'processing', 0, '正在准备本机视频');
-      const imported = await (this.options.importMedia || importMedia)(file, this.store.directory, { signal, onProgress: (progress, message) => this.progress(task, 'processing', progress, message) });
+      const imported = await (this.options.importMedia || importMedia)(file, this.store.directory, this.mediaOptions(task, signal));
       this.checkAbort(signal); if (imported.kind !== 'video') throw new Error('请选择可播放的视频文件。');
       asset = { ...imported, name: task.originalText, id: randomUUID(), createdAt: now() };
       this.store.commit(state => { state.assets.push(asset!); }); this.update(task, { assetId: asset.id });
@@ -461,9 +465,7 @@ export class VideoImportService {
         this.progress(task, 'processing', 0, '视频已下载，正在准备播放画面');
         const prep = await this.gap(signal, IMPORT_MEDIA_GATES, cache);
         if (prep) { this.update(task, { status: 'failed', message: prep, error: prep }); return; }
-        const imported = await (this.options.importMedia || importMedia)(downloaded.filePath, this.store.directory, {
-          signal, onProgress: (progress, message) => this.progress(task, 'processing', progress, message),
-        });
+        const imported = await (this.options.importMedia || importMedia)(downloaded.filePath, this.store.directory, this.mediaOptions(task, signal));
         this.checkAbort(signal);
         if (imported.kind !== 'video') throw new Error('链接取得的文件不是视频。');
         if (downloaded.description) this.descriptions.set(source.id, downloaded.description);

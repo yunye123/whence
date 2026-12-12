@@ -1,11 +1,16 @@
 import type { VideoImportStatus } from '../model';
 import type { VideoImportStage } from '../video-import';
 import { safeUrl } from '../board-utils';
+import { previewWithoutDuration } from '../../../shared/media-progress';
 
 export const VIDEO_BATCH_LIMIT = 20;
 export const pendingImport = (status?: VideoImportStatus) => status === 'queued' || status === 'downloading' || status === 'transcribing';
 export const importStatusLabel: Record<VideoImportStatus,string> = { queued:'等待处理',downloading:'下载视频',transcribing:'提取逐字稿',completed:'已完成',failed:'需要处理',cancelled:'已取消',interrupted:'已中断' };
 export function importStageStatus(stage: VideoImportStage): VideoImportStatus { return stage === 'processing' ? 'downloading' : stage === 'media-ready' ? 'transcribing' : stage; }
+export function importStageProgress(stage: VideoImportStage, value: number, message = ''): number | undefined {
+  if (stage === 'queued' || !Number.isFinite(value) || (stage === 'processing' && previewWithoutDuration(message))) return undefined;
+  return Math.max(0, Math.min(100, value));
+}
 export function sharedLinks(text: string): string[] {
   const matches = text.match(/https?:\/\/[^\s<>"`，。！？、；：…（）【】「」『』《》]+/gi) ?? [];
   return [...new Set(matches.map(value => safeUrl(value.replace(/[),.;!\]}]+$/g,''))).filter((value):value is string => !!value))];

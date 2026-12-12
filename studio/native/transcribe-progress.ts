@@ -1,13 +1,9 @@
+import { mediaClock as clock } from '../../shared/media-progress';
+
 /**
  * Local transcription progress in words a creator reads (CORE-12, §6.8 “转写中 0:12 / 2:41”). The worker reports
  * device, batch size and raw GPU errors; those belong in the log, not on the card or the watch page.
  */
-const clock = (seconds: number) => {
-  const whole = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(whole / 3600), minutes = Math.floor((whole % 3600) / 60), rest = String(whole % 60).padStart(2, '0');
-  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
-};
-
 export const TRANSCRIBE_STARTING = '正在准备本机转写…';
 
 export function transcribeProgressMessage(message: string, durationSeconds?: number): string {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties 
 import { BookOpen, Captions, CircleAlert, Film, LoaderCircle, Play, RotateCcw, ScrollText } from 'lucide-react';
 import { timecode, type TranscriptLine, type VideoImportState } from '../model';
 import { getSourceUrl } from '../media-source';
+import { importPhaseLabel } from '../../../shared/media-progress';
 import { timeRangeLabel } from '../source-location';
 import { formatCount, importStateLabels, isImportPending, isImportStopped, platformLabel, webLink } from './card-utils';
 import { getZoomTier, subscribeZoomTier, useCanvasLod } from '../canvas/lod';
@@ -357,8 +358,8 @@ export function VideoCardFooter({ id, data, board, activate, activeVideo, playin
   }
   if (task && isImportPending(task)) {
     const progress = task.progress !== undefined && Number.isFinite(task.progress) ? ` ${Math.round(task.progress)}%` : '';
-    const label = task.status === 'transcribing' && lines ? `转写中 ${formatCount(lines)} 句` : `${importStateLabels[task.status]}${progress}`;
-    return <span className="field-card__status-slot" data-video-status="import"><span className="field-card__meta-state" role="status"><LoaderCircle size={12} className="spin" aria-hidden="true" />{label}</span></span>;
+    const label = task.status === 'transcribing' && lines ? `转写中 ${formatCount(lines)} 句` : `${importPhaseLabel(task) ?? importStateLabels[task.status]}${progress}`;
+    return <span className="field-card__status-slot" data-video-status="import"><span className="field-card__meta-state" role="status" title={task.message}><LoaderCircle size={12} className="spin" aria-hidden="true" />{label}</span></span>;
   }
   if (task && isImportStopped(task)) return <span className="field-card__status-slot" data-video-status="stopped"><span className="field-card__meta-state is-danger"><CircleAlert size={12} aria-hidden="true" />{importStateLabels[task.status]}</span></span>;
   if (message) {

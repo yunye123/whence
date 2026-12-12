@@ -7,6 +7,7 @@ import { getBy, queryAll, textContent, attr } from './helpers/markup';
 import { VideoCardFooter, videoExcerptBands, planVideoTranscript } from '../src/cards/VideoCardBody';
 import type { CardActions } from '../src/board-context';
 import type { TranscriptLine } from '../src/model';
+import { importStageProgress } from '../src/app/video-links';
 
 test('video v2: one band per excerpt, no sentence/second rail DOM', () => {
   const marks = [{ quoteId: 'q1', start: 6, end: 18 }, { quoteId: 'q2', start: 8, end: 20 }];
@@ -24,6 +25,8 @@ test('video v2: six mutually exclusive status slots and archive transcription ac
   const cases: Array<[Partial<ComponentProps<typeof VideoCardFooter>>, string]> = [
     [{ activeVideo: true }, '已暂停 00:12'],
     [{ data: { ...film.data, videoImport: { ...task, status: 'downloading' as const, progress: 34 } } }, '下载中 34%'],
+    [{ data: { ...film.data, videoImport: { ...task, status: 'downloading' as const, message: '转码中 12:00 / 30:00', progress: 40 } } }, '转码中 40%'],
+    [{ data: { ...film.data, videoImport: { ...task, status: 'downloading' as const, message: '转码中 1:25', progress: importStageProgress('processing', 0, '转码中 1:25') } } }, '转码中 1:25'],
     [{ data: { ...film.data, videoImport: { ...task, status: 'failed' as const } } }, '导入未完成'],
     [{ board: { ...board, transcriptionMessage: () => '正在生成逐字稿' } }, '正在生成逐字稿'],
     [{}, '逐字稿 23 句'],

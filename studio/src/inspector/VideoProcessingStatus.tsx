@@ -1,6 +1,7 @@
 import { CheckCircle2, CircleAlert, CirclePause, LoaderCircle, RotateCcw, X } from 'lucide-react';
 import type { CardData, TranscriptLine, VideoImportStatus } from '../model';
 import { useBoard } from '../board-context';
+import { importPhaseLabel } from '../../../shared/media-progress';
 
 const importStatusLabels: Record<VideoImportStatus, string> = {
   queued: '已加入处理队列', downloading: '正在下载视频', transcribing: '正在生成逐字稿',
@@ -29,7 +30,7 @@ export default function VideoProcessingStatus({ nodeId, data, transcript, videoU
     ? '素材存放于此画布目录。需要携带大视频时，请另存完整画布目录。'
     : savedMediaWarning;
   const importProgress = typeof videoImport?.progress === 'number' && Number.isFinite(videoImport.progress) ? Math.max(0, Math.min(100, videoImport.progress)) : undefined;
-  const importTitle = videoImport?.status === 'completed' && transcript.length ? '视频与逐字稿已就绪' : videoImport ? importStatusLabels[videoImport.status] : '';
+  const importTitle = videoImport?.status === 'completed' && transcript.length ? '视频与逐字稿已就绪' : videoImport ? importPhaseLabel(videoImport) ?? importStatusLabels[videoImport.status] : '';
   const ImportStateIcon = importBusy ? LoaderCircle : videoImport?.status === 'completed' ? CheckCircle2 : videoImport?.status === 'failed' ? CircleAlert : CirclePause;
   return <>
     {videoImport && <section className={`inspector-import-status inspector-import-status--${videoImport.status}`} aria-label="视频处理状态" aria-busy={importBusy}>

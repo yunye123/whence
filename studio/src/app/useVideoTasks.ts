@@ -5,7 +5,7 @@ import { mergeXVideoSource } from '../x-video-source-merge';
 import { copyNativeCardMedia } from '../native';
 import { importVideoLink, isVideoImportAvailable, listVideoImports, subscribeVideoImports, cancelVideoImport as cancelNativeVideoImport, retryVideoImport as retryNativeVideoImport, type VideoImportTask } from '../video-import';
 import type { ToastOptions } from '../shell/Toasts';
-import { pendingImport, importStageStatus } from './video-links';
+import { pendingImport, importStageProgress, importStageStatus } from './video-links';
 import { differentNativeAsset, keepCachedImportMedia, needsImportPosterRestore, placeImageNote, prepareVideoImportUpdate } from './import-merge';
 import { toolGapToast } from './transcription-gap';
 import { clone, errorMessage } from './utils';
@@ -73,7 +73,7 @@ export function useVideoTasks({workspaceRef,readOnlyRef,notify,setNext,persist,s
     const lateMedia:Partial<CardData>={};
     for(const key of ['mediaId','poster','nativeMediaWarning'] as const){const value=task.card?.[key];if(value!==undefined&&value!==node.data[key]&&!keepCachedImportMedia(node.data,task.card??{},key))lateMedia[key]=value as string;}
     const accepted=updateImportCard(task.boardId,task.nodeId,node.data.videoImport.attemptId,{...(materialChanged?task.card:{}),...lateMedia,...mergeXVideoSource(node,task.card??{}),sourceUrl:task.card?.sourceUrl??node.data.sourceUrl,nativeImportJobId:task.id},{
-      status:importStageStatus(task.status),progress:Number.isFinite(task.progress)?Math.max(0,Math.min(100,task.progress)):undefined,
+      status:importStageStatus(task.status),progress:importStageProgress(task.status,task.progress,task.message),
       message:task.message.slice(0,4096),error:task.error?.slice(0,4096),mediaReady:node.data.videoImport.mediaReady||!!(task.card?.url||task.card?.mediaId),updatedAt:task.updatedAt,
     });
     if(!accepted)rejectedNativeResults.current.set(task.id,revision);
@@ -90,7 +90,7 @@ export function useVideoTasks({workspaceRef,readOnlyRef,notify,setNext,persist,s
       onProgress:event=>{
         if(event.attempt<(expectedAttempts.current.get(event.jobId)??0))return;
         expectedAttempts.current.set(event.jobId,event.attempt);
-        updateImportCard(boardId,nodeId,attemptId,{nativeImportJobId:event.jobId},{status:importStageStatus(event.stage),progress:Number.isFinite(event.progress)?Math.max(0,Math.min(100,event.progress)):undefined,message:event.message.slice(0,4096),...(event.stage==='media-ready'?{mediaReady:true}:{})});
+        updateImportCard(boardId,nodeId,attemptId,{nativeImportJobId:event.jobId},{status:importStageStatus(event.stage),progress:importStageProgress(event.stage,event.progress,event.message),message:event.message.slice(0,4096),...(event.stage==='media-ready'?{mediaReady:true}:{})});
       },
       onMediaReady:patch=>{if(patch.kind==='note')return;updateImportCard(boardId,nodeId,attemptId,patch,{mediaReady:true,status:'transcribing',message:'视频已就绪，正在提取逐字稿'});},
       onComplete:task=>{if(task.card?.kind==='note')placeNote(task);},

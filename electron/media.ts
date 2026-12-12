@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Asset, Diagnostics, Segment, Source, Transcript } from '../shared/types';
+import { previewProgress } from './preview-progress';
 
 export interface ToolPaths { python: string; ffmpeg: string; ffprobe: string; model: string }
 const EMPTY_SAVED: ToolPaths = { python: '', ffmpeg: '', ffprobe: '', model: '' };
@@ -21,7 +22,11 @@ export function setSavedToolPaths(saved: Partial<ToolPaths> | null): void {
     model: saved?.model?.trim() || '',
   };
 }
-export interface MediaOptions { signal?: AbortSignal; onProgress?: (n: number, message: string) => void }
+export interface MediaOptions {
+  signal?: AbortSignal;
+  /** The legacy importer uses overall progress. Canvas cards show the current phase instead. */
+  onProgress?: (n: number, message: string, previewPercent?: number) => void;
+}
 type Imported = Omit<Asset, 'id' | 'createdAt' | 'sourceId'>;
 const abort = () => Object.assign(new Error('任务已取消'), { name: 'AbortError' });
 function checkAbort(signal?: AbortSignal) { if (signal?.aborted) throw abort(); }
@@ -182,12 +187,19 @@ export async function importMedia(inputPath: string, projectDir: string, options
       const webAudio = !audio || ['aac', 'mp3', 'opus', 'vorbis', 'flac'].includes(audio.codec_name || '');
       const webContainer = /\.(mp4|m4v|mov|webm)$/i.test(inputPath);
       if (!webVideo || !webAudio || !webContainer) {
-        options.onProgress?.(60, '生成兼容播放预览，保留原视频');
         const proxy = path.join(cacheDir, 'preview.mp4');
         if (!existsSync(proxy)) {
           const partial = path.join(cacheDir, `preview-${randomUUID()}.mp4`);
           try {
-            await runProcess(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', file, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac', '-movflags', '+faststart', partial], options);
+            const onLine = previewProgress(durationMs, (percent, message) => {
+              options.onProgress?.(60 + Math.floor(percent * 0.4), message, percent);
+            });
+            await runProcess(tools.ffmpeg, [
+              '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-i', file,
+              '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
+              '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac', '-movflags', '+faststart', partial,
+            ], { signal: options.signal, onLine });
+            checkAbort(options.signal);
             await rename(partial, proxy);
           } finally { await rm(partial, { force: true }); }
         }

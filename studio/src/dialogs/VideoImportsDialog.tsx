@@ -1,5 +1,6 @@
 import { AlertTriangle, ArrowUpRight, CheckCheck, LoaderCircle, Pause } from 'lucide-react';
 import { importStatusLabel, pendingImport, videoPlatform } from '../app/video-links';
+import { importPhaseLabel } from '../../../shared/media-progress';
 import type { ImportEntry } from '../app/types';
 import type { VideoImportStatus } from '../model';
 
@@ -54,7 +55,7 @@ export default function VideoImportsDialog({ entries, readOnly, videoAvailable, 
                 <div className="video-import-row-heading">
                   <span className="vit-icon"><StatusIcon status={task.status}/></span>
                   <div><strong>{importRowTitle(node.data.title, task.status, task.url)}</strong><small>{target.title} · {videoPlatform(task.url)}</small></div>
-                  <span className="video-import-state">{importStatusLabel[task.status]}</span>
+                  <span className="video-import-state">{importPhaseLabel(task) ?? importStatusLabel[task.status]}</span>
                 </div>
                 {(task.error||task.message) && <p className="video-import-row-message">{task.error||task.message}</p>}
                 {pendingImport(task.status)&&task.progress!==undefined&&(
