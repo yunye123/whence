@@ -21,7 +21,7 @@ export interface SidebarProps {
   onFacet?: (facet: LibraryFacet) => void;
   onSearch: () => void;
   onSwitchBoard: (id: string) => void;
-  onNewBoard: () => void;
+  onNewBoard: (groupId?: string) => void;
   onChangeWorkspace: (change: (workspace: Workspace) => Workspace) => void;
   /** 画布“…”菜单：重命名走画布历史（可撤销）；复制、导出需要 App 实现，未传时不显示对应菜单项。 */
   onRenameBoard?: (id: string, title: string) => void;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBoard, validateWorkspace } from '../src/storage';
-import { addGroup, emptyTrash, moveBoard, purgeTrashedBoard, removeGroup, restoreBoard, sortBoards, trashBoard } from '../src/workspace-organization';
+import { addGroup, emptyTrash, insertBoardIntoWorkspace, moveBoard, purgeTrashedBoard, removeGroup, restoreBoard, sortBoards, trashBoard } from '../src/workspace-organization';
 import type { Board, Workspace } from '../src/model';
 
 function board(id: string, title = id, groupId?: string): Board {
@@ -131,4 +131,21 @@ test('a full trash is emptied only on request: one board or all of them, live bo
   assert.equal(emptied.trash?.length ?? 0, 0);
   assert.deepEqual(emptied.boards.map(item => item.id), ['a', 'b', 'c']);
   assert.equal(emptyTrash(original), original);
+});
+
+test('inserting a new board into a group assigns groupId, unfolds collapsed groups, and ignores stale group ids', () => {
+  const original = workspace([board('a')]);
+  original.groups = [{ id: 'g1', title: '语文课', collapsed: true }, { id: 'g2', title: '其他', collapsed: true }];
+  const inGroup = roundTrip(insertBoardIntoWorkspace(original, board('new-1', '新建语文'), 'g1'));
+  assert.equal(inGroup.activeBoardId, 'new-1');
+  assert.equal(inGroup.boards.find(item => item.id === 'new-1')?.groupId, 'g1');
+  assert.equal(inGroup.groups?.find(item => item.id === 'g1')?.collapsed, false, 'target collapsed group unfolds');
+  assert.equal(inGroup.groups?.find(item => item.id === 'g2')?.collapsed, true, 'unrelated group stays collapsed');
+
+  const stale = roundTrip(insertBoardIntoWorkspace(original, board('new-2', '容错', 'removed'), 'removed'));
+  assert.equal(stale.activeBoardId, 'new-2');
+  assert.equal(stale.boards.find(item => item.id === 'new-2')?.groupId, undefined, 'stale group id falls back to ungrouped');
+
+  const ungrouped = roundTrip(insertBoardIntoWorkspace(original, board('new-3', '未分组')));
+  assert.equal(ungrouped.boards.find(item => item.id === 'new-3')?.groupId, undefined);
 });

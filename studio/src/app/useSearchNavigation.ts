@@ -7,7 +7,7 @@ import type { CanvasView, Modal } from './types';
 import { searchHitPassage, searchHitRange } from './search-reveal';
 
 /** Search and commands (Ctrl K; CORE-32: moved out of App.tsx unchanged): a hit opens at the hit (CORE-05), commands run. */
-export function useSearchNavigation({board,boardRef,workspaceRef,readOnlyRef,busyRef,pendingTranscriptEdits,notify,switchBoard,setView,setModal,focusSource,addCard,fitCanvas}:{
+export function useSearchNavigation({board,boardRef,workspaceRef,readOnlyRef,busyRef,pendingTranscriptEdits,notify,switchBoard,setView,setModal,onNewBoard,focusSource,addCard,fitCanvas}:{
   board:Board|null;
   boardRef:RefObject<Board|null>;
   workspaceRef:RefObject<Workspace|null>;
@@ -18,6 +18,7 @@ export function useSearchNavigation({board,boardRef,workspaceRef,readOnlyRef,bus
   switchBoard:(id:string)=>void;
   setView:Dispatch<SetStateAction<CanvasView>>;
   setModal:Dispatch<SetStateAction<Modal>>;
+  onNewBoard?:()=>void;
   focusSource:(id:string,time?:number,keepDraftReturn?:boolean,quoteNodeId?:string,origin?:TraceOrigin,quoteText?:string)=>void;
   addCard:(kind:CardKind,position?:{x:number;y:number})=>unknown;
   fitCanvas:(duration?:number,ids?:string[])=>void;
@@ -34,8 +35,10 @@ export function useSearchNavigation({board,boardRef,workspaceRef,readOnlyRef,bus
     setModal(null);
     if(command==='fit'){setView('canvas');requestAnimationFrame(()=>void fitCanvas());}
     else if(command==='note'||command==='draft')addCard(command);
-    else setModal(command==='import'?'import':'new');
-  },[addCard,fitCanvas]);
+    else if(command==='import')setModal('import');
+    else if(onNewBoard)onNewBoard();
+    else setModal('new');
+  },[addCard,fitCanvas,onNewBoard]);
   useEffect(()=>{
     if(!searchNavigation||board?.id!==searchNavigation.boardId)return;
     const request=searchNavigation;

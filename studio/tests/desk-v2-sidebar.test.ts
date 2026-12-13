@@ -70,12 +70,13 @@ test('W2-C: tray image members default to folded with a separate accessible disc
 });
 
 test('W2-C: covers use manuscript fallback for unresolved media and count expanded board groups', () => {
-  const workspace: Workspace = { schema: 1, activeBoardId: board.id, boards: [{ ...board, cover: 'media://unresolved', groupId: 'group' }], groups: [{ id: 'group', title: '进行中' }] };
+  const workspace: Workspace = { schema: 1, activeBoardId: board.id, boards: [{ ...board, cover: 'media://unresolved', groupId: 'group' }], groups: [{ id: 'group', title: '进行中' }, { id: 'empty', title: '空分组' }] };
   const html = renderToStaticMarkup(createElement(BoardLibrary, { workspace, disabled: false, onSwitch: noop, onNew: noop, onChange: noop }));
   getBy(html, { className: 'board-cover-fallback' });
   getBy(html, { className: 'board-group-count', text: '1' });
   assert.equal(queryAll(html, { tag: 'img' }).length, 0);
-  for (const name of ['画布排序', '新建画布分组', '新建画布']) getByRole(html, 'button', name);
+  for (const name of ['画布排序', '新建画布分组', '新建画布', '在分组中新建画布：进行中', '在分组中新建画布：空分组']) getByRole(html, 'button', name);
+  getBy(html, { tag: 'button', className: 'board-group-empty', text: '在此分组新建画布，或拖入已有画布' });
 });
 
 test('W2-C: semantic categories preserve article, note and frame distinctions', () => {

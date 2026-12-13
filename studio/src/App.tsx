@@ -178,7 +178,7 @@ function Studio() {
   // Below 1000px the sidebar drawer would cover the docked panel's close button: opening a panel closes the drawer.
   useEffect(()=>{if(panelsOpen&&matchMedia('(max-width: 999px)').matches)setSidebar(false);},[panelsOpen]);
   useRevealFollow({board,boardRef,canvasReveal,setCanvasReveal,inspectedId:focusedId,view,revealNodes});
-  const {switchBoard,changeWorkspace,chooseBoardDirectory,addBoard,insertBoard,duplicateBoard,renameBoard,dismissWelcome,openExample,decideRecovery,reconnectLocalBoard,recoveryPrompt,welcome,boardName,setBoardName,boardDirectory,setBoardDirectory,directoryError,setDirectoryError,creatingBoard,chosenTemplate,setChosenTemplate}
+  const {switchBoard,changeWorkspace,chooseBoardDirectory,openNewBoard,addBoard,insertBoard,duplicateBoard,renameBoard,dismissWelcome,openExample,decideRecovery,reconnectLocalBoard,recoveryPrompt,welcome,boardName,setBoardName,boardGroupId,setBoardGroupId,boardDirectory,setBoardDirectory,directoryError,setDirectoryError,creatingBoard,chosenTemplate,setChosenTemplate}
     =useBoardManagement({workspaceRef,boardRef,readOnlyRef,readOnly,busyRef,setBusy,setWorkspace,setNext,saveQueue,initialRevealBoard,revealStartAreaWhenMeasured,notify,changeBoard,clearDraftNavigation,playbackRequest,playbackSession,setSelectedIds,setSelectedEdgeIds,closePanels,setActiveVideo,setLibraryFacet,setGroupPicker,setView,setModal,setCanvasReveal});
 
   // --- Bringing material in, transcripts, writing, trays ---
@@ -215,11 +215,11 @@ function Studio() {
   usePaneMarquee({enabled:effectiveTool==='select'&&!!board,flow,flowStore});
   useDialogFocus({modal,modalHost});
   const closeModal=useCallback(()=>{if(modal==='export'&&busyRef.current)return;closeImportModal();},[modal,closeImportModal]);
-  useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,workspaceRef,persist,saveVersion,modal,setModal,contextMenu,setContextMenu,creatingBoard,xRun,closeModal,panelDismissable,closeInspector,selectedIds,setSelectedIds,selectedEdgeIds,setSelectedEdgeIds,recoveryPrompt,importFiles,pasteText,pasteFromMenu,undo,groupSelection,duplicateCardAction,deleteCards,changeBoard,addCard,setTool,view,setView,fitCanvas,boardRef});
+  useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,workspaceRef,persist,saveVersion,modal,setModal,onNewBoard:()=>openNewBoard(),contextMenu,setContextMenu,creatingBoard,xRun,closeModal,panelDismissable,closeInspector,selectedIds,setSelectedIds,selectedEdgeIds,setSelectedEdgeIds,recoveryPrompt,importFiles,pasteText,pasteFromMenu,undo,groupSelection,duplicateCardAction,deleteCards,changeBoard,addCard,setTool,view,setView,fitCanvas,boardRef});
   const flowNodes=useFlowNodes({board,selectedIds,measurements,libraryFacet,imageRatioVersion,captions});
   // Stored lines plus the derived “摘录 → 文稿” citation lines (EG-M3), each with its look, lit/dim state and Chinese name.
   const flowEdges=useFieldFlowEdges(board,selectedIds,selectedEdgeIds);
-  const {selectSearchHit,runSearchCommand}=useSearchNavigation({board,boardRef,workspaceRef,readOnlyRef,busyRef,pendingTranscriptEdits,notify,switchBoard,setView,setModal,focusSource,addCard,fitCanvas});
+  const {selectSearchHit,runSearchCommand}=useSearchNavigation({board,boardRef,workspaceRef,readOnlyRef,busyRef,pendingTranscriptEdits,notify,switchBoard,setView,setModal,onNewBoard:()=>openNewBoard(),focusSource,addCard,fitCanvas});
   const {setWorkspaceBody,coverLayer}=useCoverLayer();
   const h=board?history.current.get(board.id):null;
   const importEntries=workspace?.boards.flatMap(item=>item.nodes.filter(node=>node.data.videoImport).map(node=>({board:item,node,task:node.data.videoImport!}))).sort((a,b)=>b.task.createdAt.localeCompare(a.task.createdAt))??[];
@@ -265,7 +265,7 @@ function Studio() {
             onFacet={setLibraryFacet}
             onSearch={()=>setModal('search')}
             onSwitchBoard={switchBoard}
-            onNewBoard={()=>setModal('new')}
+            onNewBoard={groupId=>openNewBoard(groupId)}
             onChangeWorkspace={changeWorkspace}
             onRevealCard={revealLibraryCard}
             onOpenCard={openCard}
@@ -502,6 +502,9 @@ function Studio() {
                   onName={setBoardName}
                   template={chosenTemplate}
                   onTemplate={setChosenTemplate}
+                  groups={workspace.groups}
+                  groupId={boardGroupId}
+                  onGroupId={setBoardGroupId}
                   directory={boardDirectory}
                   directoryError={directoryError}
                   creating={creatingBoard}
@@ -585,7 +588,7 @@ function Studio() {
         {/* While the welcome chunk loads, its empty ground already covers the canvas, so a first launch never flashes the example board. */}
         {showWelcome&&<Suspense fallback={<section className="welcome" aria-hidden="true"/>}><Welcome
           onOpenExample={openExample}
-          onNewBoard={()=>{dismissWelcome();setModal('new');}}
+          onNewBoard={()=>{dismissWelcome();openNewBoard(null);}}
           onOpenBoardFile={()=>{dismissWelcome();requestAnimationFrame(()=>boardFile.current?.click());}}
           onHelp={()=>setModal('help')}
           onDismiss={dismissWelcome}

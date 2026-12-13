@@ -3,6 +3,7 @@ import type { Board, TemplateId, Workspace } from '../model';
 import { uid } from '../model';
 import { saveWorkspace, importBoard, exportBoard, openLocalBoard, validateBoard, validateWorkspace, STORAGE_LIMITS } from '../storage';
 import { createBoard, createExampleBoard, EXAMPLES, type ExampleId } from '../templates';
+import { insertBoardIntoWorkspace } from '../workspace-organization';
 import type { DirectoryChoice, BoardRecoveryAvailable } from '../../native/board-storage';
 import type { VideoPlaybackSession } from '../video-playback';
 import type { LibraryFacet } from '../shell/MaterialsLibrary';
@@ -45,11 +46,20 @@ export function useBoardManagement({workspaceRef,boardRef,readOnlyRef,readOnly,b
   const [recoveryPrompt,setRecoveryPrompt]=useState<BoardRecoveryAvailable|null>(null);
   const recoveryDecision=useRef<((value:boolean)=>void)|null>(null);
   const [boardName,setBoardName]=useState('');
+  const [boardGroupId,setBoardGroupId]=useState<string|undefined>(undefined);
   const [boardDirectory,setBoardDirectory]=useState<DirectoryChoice|null>(null);
   const [directoryError,setDirectoryError]=useState('');
   const [creatingBoard,setCreatingBoard]=useState(false);
   // The new-board dialog does not lean towards any one kind of creator (F-M1).
   const [chosenTemplate,setChosenTemplate]=useState<TemplateId>('blank');
+  const openNewBoard=useCallback((groupId?:string|null)=>{
+    const current=workspaceRef.current;
+    const candidate=groupId===null?undefined:groupId??boardRef.current?.groupId;
+    const resolved=candidate&&current?.groups?.some(group=>group.id===candidate)?candidate:undefined;
+    setBoardGroupId(resolved);
+    setDirectoryError('');
+    setModal('new');
+  },[setModal]);
   const [welcome,setWelcome]=useState(()=>{try{return localStorage.getItem(WELCOME_KEY)!=='seen';}catch{return false;}});
   const switchBoard=useCallback((id:string)=>{const current=workspaceRef.current;if(!current||id===current.activeBoardId||!current.boards.some(item=>item.id===id))return;setCanvasReveal(null);clearDraftNavigation();playbackRequest.current++;playbackSession.current.handoff();const next={...current,activeBoardId:id};if(readOnlyRef.current){workspaceRef.current=next;setWorkspace(next);}else setNext(next);setSelectedIds([]);closePanels();setActiveVideo(null);setLibraryFacet('all');setGroupPicker(null);},[clearDraftNavigation,closePanels,setNext]);
   const changeWorkspace=useCallback((change:(current:Workspace)=>Workspace)=>{
@@ -72,9 +82,9 @@ export function useBoardManagement({workspaceRef,boardRef,readOnlyRef,readOnly,b
     if(boardDirectory){if(!window.fieldBoardStorage)throw new Error('自定义目录需要来处桌面版。');b.storage=await window.fieldBoardStorage.create(boardDirectory.id,b);}
     const latest=workspaceRef.current;if(!latest||readOnlyRef.current)throw new Error('工作区暂时无法创建画布。');
     if(b.nodes.length)initialRevealBoard.current=b.id;
-    clearDraftNavigation();playbackRequest.current++;playbackSession.current.handoff();setNext({...latest,activeBoardId:b.id,boards:[...latest.boards,b]});setModal(null);setBoardName('');setBoardDirectory(null);closePanels();setActiveVideo(null);setSelectedIds([]);setView('canvas');notify(b.storage?'新画布已创建，内容将保存到所选文件夹':'新画布已创建');focusCanvasStart();
+    clearDraftNavigation();playbackRequest.current++;playbackSession.current.handoff();setNext(insertBoardIntoWorkspace(latest,b,boardGroupId));setModal(null);setBoardName('');setBoardGroupId(undefined);setBoardDirectory(null);closePanels();setActiveVideo(null);setSelectedIds([]);setView('canvas');notify(b.storage?'新画布已创建，内容将保存到所选文件夹':'新画布已创建');focusCanvasStart();
     }catch(error){setDirectoryError(errorMessage(error));}finally{setCreatingBoard(false);}
-  },[boardName,boardDirectory,creatingBoard,clearDraftNavigation,closePanels,notify,readOnly,setNext]);
+  },[boardName,boardGroupId,boardDirectory,creatingBoard,clearDraftNavigation,closePanels,notify,readOnly,setNext]);
   const insertBoard=useCallback((b:Board,message:string|null='画布已导入')=>{const w=workspaceRef.current;if(!w||readOnlyRef.current)return;if(w.boards.length>=STORAGE_LIMITS.boards){notify('这个工作区已达到 100 张画布，请先导出整理。');return;}if(w.boards.some(item=>item.id===b.id))b={...b,id:uid()};try{validateBoard(b);}catch(error){notify(`画布未导入：${errorMessage(error)}`);return;}clearDraftNavigation();playbackRequest.current++;playbackSession.current.handoff();setNext({...w,boards:[...w.boards,b],activeBoardId:b.id});setModal(null);closePanels();setActiveVideo(null);setSelectedIds([]);setSelectedEdgeIds([]);if(message)notify(message);},[clearDraftNavigation,closePanels,notify,setNext]);
   /** Board “…” menu → 复制画布: the tested package export/import path remaps ids, citations and media (SB-m1). */
   const duplicateBoard=useCallback(async(id:string)=>{
@@ -120,5 +130,5 @@ export function useBoardManagement({workspaceRef,boardRef,readOnlyRef,readOnly,b
       else insertBoard(value);
     }).catch(error=>notify(errorMessage(error))).finally(()=>setBusy(''));
   },[changeWorkspace,confirmRecovery,insertBoard,notify]);
-  return {switchBoard,changeWorkspace,chooseBoardDirectory,addBoard,insertBoard,duplicateBoard,renameBoard,dismissWelcome,openExample,decideRecovery,reconnectLocalBoard,recoveryPrompt,welcome,boardName,setBoardName,boardDirectory,setBoardDirectory,directoryError,setDirectoryError,creatingBoard,chosenTemplate,setChosenTemplate};
+  return {switchBoard,changeWorkspace,chooseBoardDirectory,openNewBoard,addBoard,insertBoard,duplicateBoard,renameBoard,dismissWelcome,openExample,decideRecovery,reconnectLocalBoard,recoveryPrompt,welcome,boardName,setBoardName,boardGroupId,setBoardGroupId,boardDirectory,setBoardDirectory,directoryError,setDirectoryError,creatingBoard,chosenTemplate,setChosenTemplate};
 }

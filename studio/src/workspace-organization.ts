@@ -1,5 +1,20 @@
 import { createBoard } from './templates';
-import { uid, type Workspace } from './model';
+import { uid, type Board, type Workspace } from './model';
+
+/**
+ * Adds a newly created board to the workspace, placing it inside `groupId` when that group still exists
+ * (and unfolding the group so the new active board is immediately visible in the sidebar).
+ */
+export function insertBoardIntoWorkspace(workspace: Workspace, board: Board, groupId?: string): Workspace {
+  const validGroup = groupId && workspace.groups?.some(item => item.id === groupId) ? groupId : undefined;
+  const nextBoard: Board = { ...board };
+  if (validGroup) nextBoard.groupId = validGroup;
+  else delete nextBoard.groupId;
+  const groups = validGroup
+    ? workspace.groups?.map(group => group.id === validGroup && group.collapsed ? { ...group, collapsed: false } : group)
+    : workspace.groups;
+  return { ...workspace, ...(groups ? { groups } : {}), activeBoardId: nextBoard.id, boards: [...workspace.boards, nextBoard] };
+}
 
 export function moveBoard(workspace: Workspace, id: string, targetId?: string, groupId?: string, after = false): Workspace {
   const board = workspace.boards.find(item => item.id === id);

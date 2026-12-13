@@ -203,7 +203,7 @@
     font: var(--fw-medium) var(--fs-xs)/var(--lh-xs) var(--font-ui);
     color: var(--fg-2);
   }
-  .dialog-input, .dialog-field input, .dialog-field textarea {
+  .dialog-input, .dialog-field input, .dialog-field textarea, .dialog-field select {
     display: block;
     width: 100%;
     min-width: 0;
@@ -220,9 +220,9 @@
     transition: box-shadow var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
   }
   .dialog-field textarea { height: auto; min-height: 104px; max-height: min(260px, 35dvh); padding: 10px 12px; resize: vertical; font-size: var(--fs-ui); line-height: 23px; }
-  .dialog-input:hover:enabled, .dialog-field :is(input, textarea):hover:enabled { box-shadow: inset 0 0 0 1px var(--border-strong); }
-  .dialog-input:focus-visible, .dialog-field :is(input, textarea):focus-visible { background: var(--paper-manuscript); box-shadow: 0 0 0 1px var(--border-strong), var(--focus-shadow); }
-  .dialog-field :is(input, textarea):disabled { color: var(--fg-disabled); }
+  .dialog-input:hover:enabled, .dialog-field :is(input, textarea, select):hover:enabled { box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .dialog-input:focus-visible, .dialog-field :is(input, textarea, select):focus-visible { background: var(--paper-manuscript); box-shadow: 0 0 0 1px var(--border-strong), var(--focus-shadow); }
+  .dialog-field :is(input, textarea, select):disabled { color: var(--fg-disabled); }
   .dialog-field :is(input, textarea)::placeholder { color: var(--fg-3); }
   .dialog-hint { margin: 0; font: var(--type-meta); color: var(--fg-3); }
   .dialog-error { margin: 0; font: var(--type-meta); color: var(--status-danger-fg); overflow-wrap: anywhere; }

@@ -39,7 +39,7 @@ export function useSpacePan({modal,view,setPanPressed}:{modal:Modal;view:CanvasV
  * Window-wide shortcuts and paste (K9-11, KB-M1, CORE-15): links open in the system browser on the desktop, files dropped
  * outside the canvas never navigate away, Ctrl+S saves at once, Esc leaves one layer at a time, and the canvas keys.
  */
-export function useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,workspaceRef,persist,saveVersion,modal,setModal,contextMenu,setContextMenu,creatingBoard,xRun,closeModal,panelDismissable,closeInspector,selectedIds,setSelectedIds,selectedEdgeIds,setSelectedEdgeIds,recoveryPrompt,importFiles,pasteText,pasteFromMenu,undo,groupSelection,duplicateCardAction,deleteCards,changeBoard,addCard,setTool,view,setView,fitCanvas,boardRef}:{
+export function useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,workspaceRef,persist,saveVersion,modal,setModal,onNewBoard,contextMenu,setContextMenu,creatingBoard,xRun,closeModal,panelDismissable,closeInspector,selectedIds,setSelectedIds,selectedEdgeIds,setSelectedEdgeIds,recoveryPrompt,importFiles,pasteText,pasteFromMenu,undo,groupSelection,duplicateCardAction,deleteCards,changeBoard,addCard,setTool,view,setView,fitCanvas,boardRef}:{
   effectiveTool:CanvasTool;
   notify:(message:string,options?:ToastOptions)=>void;
   readOnlyRef:RefObject<boolean>;
@@ -49,6 +49,7 @@ export function useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,wo
   saveVersion:RefObject<number>;
   modal:Modal;
   setModal:Dispatch<SetStateAction<Modal>>;
+  onNewBoard?:()=>void;
   contextMenu:{x:number;y:number}|null;
   setContextMenu:Dispatch<SetStateAction<{x:number;y:number}|null>>;
   creatingBoard:boolean;
@@ -130,7 +131,7 @@ export function useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,wo
       // RL-m1: an open dialog (for example, a board being created) is never replaced by search.
       if(mod&&e.key.toLowerCase()==='k'){e.preventDefault();if(!xRun.current&&(!modal||modal==='search')&&!recoveryPrompt)setModal('search');return;}
       // Ctrl N: a new board (the desktop app receives it; browsers keep Ctrl N for a new window).
-      if(mod&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='n'){if(!modal&&!xRun.current&&!readOnlyRef.current){e.preventDefault();setModal('new');}return;}
+      if(mod&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='n'){if(!modal&&!xRun.current&&!readOnlyRef.current){e.preventDefault();if(onNewBoard)onNewBoard();else setModal('new');}return;}
       if(editableTarget(e.target)||(e.target as Element)?.closest?.('video,audio')||modal)return;
       if(mod&&e.key.toLowerCase()==='v'&&window.fieldLocalFiles&&!readOnly){e.preventDefault();void pasteFromMenu();return;}
       if(mod&&e.key.toLowerCase()==='z'){e.preventDefault();undo(e.shiftKey);return;}
@@ -143,6 +144,6 @@ export function useGlobalShortcuts({effectiveTool,notify,readOnlyRef,readOnly,wo
       if(!mod&&!e.altKey){switch(e.key.toLowerCase()){case'n':addCard('note');break;case't':addCard('draft');break;case'v':setTool('select');break;case'h':setTool('hand');break;case'f':setView('canvas');requestAnimationFrame(()=>void fitCanvas());break;case'?':setModal('help');break;}}
     };
     window.addEventListener('keydown',key);window.addEventListener('paste',paste);return()=>{window.removeEventListener('keydown',key);window.removeEventListener('paste',paste);};
-  },[modal,contextMenu,creatingBoard,readOnly,importFiles,changeBoard,closeInspector,closeModal,notify,undo,selectedIds,selectedEdgeIds,duplicateCardAction,deleteCards,addCard,fitCanvas,persist,pasteText,pasteFromMenu,groupSelection,panelDismissable,recoveryPrompt,view]);
+  },[modal,onNewBoard,contextMenu,creatingBoard,readOnly,importFiles,changeBoard,closeInspector,closeModal,notify,undo,selectedIds,selectedEdgeIds,duplicateCardAction,deleteCards,addCard,fitCanvas,persist,pasteText,pasteFromMenu,groupSelection,panelDismissable,recoveryPrompt,view]);
 }
 

@@ -13,7 +13,7 @@ interface Props {
   workspace: Workspace;
   disabled: boolean;
   onSwitch(id: string): void;
-  onNew(): void;
+  onNew(groupId?: string): void;
   onChange(change: (workspace: Workspace) => Workspace): void;
   /** Renames a board. The active board should go through the board history (one undo step); without it the workspace is changed directly. */
   onRename?(id: string, title: string): void;
@@ -173,7 +173,7 @@ export default function BoardLibrary({ workspace, disabled, onSwitch, onNew, onC
       <div className="board-section-actions">
         <button type="button" className="icon-btn icon-btn--xs is-quiet" data-board-menu aria-label="画布排序" title="画布排序" aria-haspopup="menu" aria-expanded={isMenuOpen('sort')} aria-controls={isMenuOpen('sort') ? menuId : undefined} disabled={disabled} onClick={event => launchMenu('sort', event.currentTarget)}><ArrowDownUp size={14} strokeWidth={1.75}/></button>
         <button type="button" className="icon-btn icon-btn--xs is-quiet" aria-label="新建画布分组" title="新建分组" disabled={disabled} onClick={event => groupDialog(undefined, event.currentTarget)}><FolderPlus size={14} strokeWidth={1.75}/></button>
-        <button type="button" className="icon-btn icon-btn--xs new-board" title={isNative() ? '新建画布 (Ctrl+N)' : '新建画布'} aria-label="新建画布" disabled={disabled} onClick={onNew}><Plus size={16} strokeWidth={1.75}/></button>
+        <button type="button" className="icon-btn icon-btn--xs new-board" title={isNative() ? '新建画布 (Ctrl+N)' : '新建画布'} aria-label="新建画布" disabled={disabled} onClick={() => onNew()}><Plus size={16} strokeWidth={1.75}/></button>
       </div>
     </div>
     <nav className="board-list" aria-label="画布列表">
@@ -186,9 +186,10 @@ export default function BoardLibrary({ workspace, disabled, onSwitch, onNew, onC
               <span className="board-nav__label">{group.title}</span>
               <small className="board-group-count">{children.length}</small>
             </button>
+            <button type="button" className="board-row-action" title="在此分组新建画布" aria-label={`在分组中新建画布：${group.title}`} disabled={disabled} onClick={() => onNew(group.id)}><Plus size={14} strokeWidth={1.75}/></button>
             <button type="button" className="board-row-more" data-board-menu title="分组操作" aria-label={`分组操作：${group.title}`} aria-haspopup="menu" aria-expanded={isMenuOpen('group', group.id)} aria-controls={isMenuOpen('group', group.id) ? menuId : undefined} disabled={disabled} onClick={event => launchMenu('group', event.currentTarget, group.id)}><MoreHorizontal size={16} strokeWidth={1.75}/></button>
           </div>
-          {!group.collapsed && <div className="board-group-children">{children.map(board => renderBoard(board, true))}{!children.length && <p className="board-group-empty">拖入画布，或从画布菜单移入</p>}</div>}
+          {!group.collapsed && <div className="board-group-children">{children.map(board => renderBoard(board, true))}{!children.length && <button type="button" className="board-group-empty" disabled={disabled} onClick={() => onNew(group.id)}>在此分组新建画布，或拖入已有画布</button>}</div>}
         </section>;
       })}
       <div className={`board-ungrouped${dropTarget?.id === 'ungrouped' ? ' drop-target' : ''}${draggedId && workspace.groups?.length ? ' is-drop-zone' : ''}`} onDragOver={event => dragOver(event, 'ungrouped')} onDragLeave={event => dragLeave(event, 'ungrouped')} onDrop={event => drop(event)}>
@@ -224,6 +225,7 @@ export default function BoardLibrary({ workspace, disabled, onSwitch, onNew, onC
         <MenuItem onClick={() => commit(current => sortBoards(current, 'updated'))}>按最近更新排序</MenuItem>
         <small className="board-menu-note">也可以拖动画布左侧的手柄排序</small>
       </> : menu.kind === 'group' ? <>
+        <MenuItem icon={<Plus size={16} strokeWidth={1.75}/>} onClick={() => { closeMenu(false); onNew(menu.id); }}>在此分组新建画布</MenuItem>
         <MenuItem icon={<Pencil size={16} strokeWidth={1.75}/>} onClick={() => groupDialog(menu.id)}>重命名分组</MenuItem>
         <MenuItem icon={<Folder size={16} strokeWidth={1.75}/>} onClick={() => commit(current => removeGroup(current, menu.id!))}>移除分组，保留画布</MenuItem>
       </> : menuBoard ? <>

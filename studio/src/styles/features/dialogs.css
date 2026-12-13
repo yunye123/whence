@@ -81,6 +81,7 @@
   }
   .nb-name { margin-top: 0; }
   .nb-name input { font-size: var(--fs-ui); }
+  .nb-group { margin-top: var(--space-5); }
   .new-board-location { display: grid; gap: var(--space-3); margin: var(--space-7) 0 0; }
   .new-board-location.is-compact { grid-template-columns: auto 1fr; align-items: center; gap: var(--space-5); }
   .new-board-location__line {

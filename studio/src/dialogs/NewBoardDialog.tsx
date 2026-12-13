@@ -1,6 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { HardDrive, LoaderCircle } from 'lucide-react';
-import type { TemplateId } from '../model';
+import type { BoardGroup, TemplateId } from '../model';
 import type { DirectoryChoice } from '../../native/board-storage';
 import NewBoardLocation from '../NewBoardLocation';
 import { useModalControls } from '../shell/ModalShell';
@@ -19,6 +19,9 @@ export interface NewBoardDialogProps {
   onName: (name: string) => void;
   template: TemplateId;
   onTemplate: (template: TemplateId) => void;
+  groups?: readonly BoardGroup[];
+  groupId?: string;
+  onGroupId?: (groupId: string | undefined) => void;
   directory: DirectoryChoice | null;
   directoryError: string;
   creating: boolean;
@@ -29,7 +32,7 @@ export interface NewBoardDialogProps {
 }
 
 /** Content of the “新建画布” modal (rendered inside ModalShell): pick a starting layout, name it, Enter creates. */
-export default function NewBoardDialog({ name, onName, template, onTemplate, directory, directoryError, creating, readOnly, onChooseDirectory, onClearDirectory, onCreate }: NewBoardDialogProps) {
+export default function NewBoardDialog({ name, onName, template, onTemplate, groups, groupId, onGroupId, directory, directoryError, creating, readOnly, onChooseDirectory, onClearDirectory, onCreate }: NewBoardDialogProps) {
   const modal = useModalControls();
   const group = useRef<HTMLDivElement>(null);
   // 每次打开都从“空白画布”开始（App 的初始值仍是 'video'，见集成请求），只在挂载时校正一次。
@@ -37,6 +40,7 @@ export default function NewBoardDialog({ name, onName, template, onTemplate, dir
   useEffect(() => { if (initialTemplate.current !== 'blank') onTemplate('blank'); }, []);
 
   const known = BOARD_TEMPLATES.some(item => item.id === template) ? template : 'blank';
+  const selectedGroupId = groupId && groups?.some(item => item.id === groupId) ? groupId : '';
   const canCreate = !creating && !readOnly;
   const submit = () => { if (canCreate) onCreate(); };
 
@@ -77,6 +81,15 @@ export default function NewBoardDialog({ name, onName, template, onTemplate, dir
             onChange={event => onName(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } }}/>
         </label>
+        {!!groups?.length && onGroupId && (
+          <label className="dialog-field nb-group">
+            <span>所属分组</span>
+            <select aria-label="所属分组" disabled={creating} value={selectedGroupId} onChange={event => onGroupId(event.target.value || undefined)}>
+              <option value="">未分组</option>
+              {groups.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+        )}
         <NewBoardLocation location={directory} error={directoryError} disabled={creating} onChoose={onChooseDirectory} onClear={onClearDirectory}/>
         {readOnly && <p className="dialog-hint nb-readonly" role="status">此窗口只读，可阅读已缓存内容。</p>}
       </div>

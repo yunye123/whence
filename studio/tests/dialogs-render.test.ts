@@ -53,6 +53,12 @@ test('new board dialog: templates first, blank card kept, Enter-able name field,
   const readOnly = inModal('new', createElement(NewBoardDialog, { ...props, readOnly: true }));
   assert.ok(isDisabled(getByRole(readOnly, 'button', '创建画布')));
   assert.ok(mentions(readOnly, '此窗口只读'));
+  assertNone(html, { role: 'combobox', name: '所属分组' }, 'group picker stays hidden when there are no groups');
+
+  const withGroups = inModal('new', createElement(NewBoardDialog, { ...props, groups: [{ id: 'g1', title: '语文课' }, { id: 'g2', title: '设计' }], groupId: 'g1', onGroupId: noop }));
+  const select = getByLabel(withGroups, '所属分组');
+  assert.equal(select.tag, 'select');
+  assert.ok(mentions(withGroups, '未分组') && mentions(withGroups, '语文课') && mentions(withGroups, '设计'));
 });
 
 test('import dialog: files, links and board files are separate; unavailable link modes go last with a reason', () => {
