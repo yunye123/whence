@@ -37,7 +37,7 @@ export interface ChosenMedia {
 
 const HOSTS: Record<string, string[]> = {
   '抖音': ['douyinvod.com', 'douyin.com', 'douyinpic.com', 'byteimg.com', 'ibyteimg.com'],
-  '小红书': ['xhscdn.com', 'xiaohongshu.com'],
+  '小红书': ['xhscdn.com', 'xiaohongshu.com', 'rednotecdn.com', 'rednote.com'],
 };
 const domainIs = (host: string, domain: string) => host === domain || host.endsWith('.' + domain);
 
@@ -225,27 +225,39 @@ export const pageCaptureScript = `
     if (!state || !id) return null;
     const map = unwrap(state.note && state.note.noteDetailMap) || {};
     const entry = unwrap(map[id]);
-    if (!entry) return null;
-    const note = unwrap(entry.note) || entry;
-    if (!note || !note.noteId) return null;
+    const pcNote = entry && (unwrap(entry.note) || entry);
+    const mobileRoot = unwrap(state.noteData);
+    const mobileData = unwrap(mobileRoot && mobileRoot.data);
+    const mobileNote = unwrap(mobileData && mobileData.noteData);
+    const note = (pcNote && (pcNote.noteId || pcNote.id)) ? pcNote : (mobileNote && (mobileNote.noteId || mobileNote.id) ? mobileNote : null);
+    if (!note) return null;
+    const noteId = note.noteId || note.id;
     const streams = [];
     const stream = note.video && note.video.media && note.video.media.stream;
     if (stream) {
-      for (const key of Object.keys(stream)) {
+      const seen = new Set();
+      for (const key of ['h264', 'h265', 'av1', 'h266', ...Object.keys(stream)]) {
+        if (seen.has(key)) continue;
+        seen.add(key);
         for (const item of stream[key] || []) {
-          if (!item || !item.masterUrl) continue;
-          streams.push({ url: item.masterUrl, backups: item.backupUrls || [] });
+          if (!item) continue;
+          const url = item.masterUrl || item.master_url;
+          if (!url) continue;
+          streams.push({ url, backups: item.backupUrls || item.backup_urls || [] });
         }
       }
     }
     const images = [];
     for (const image of note.imageList || []) {
       if (!image) continue;
-      const preferred = (image.infoList || []).find(item => item && item.imageScene === 'WB_DFT');
+      const infoList = image.infoList || [];
+      const preferred = infoList.find(item => item && item.imageScene === 'WB_DFT')
+        || infoList.find(item => item && item.imageScene === 'H5_DTL');
       const address = (preferred && preferred.url) || image.urlDefault || image.url;
       if (address) images.push({ url: address });
     }
-    return { id: String(note.noteId), type: note.type || '', title: note.title || '', desc: note.desc || '', author: (note.user && note.user.nickname) || '', streams, images };
+    const user = unwrap(note.user) || {};
+    return { id: String(noteId), type: note.type || '', title: note.title || '', desc: note.desc || '', author: user.nickname || user.nickName || '', streams, images };
   };
   const douyin = (window.__fieldDouyin && window.__fieldDouyin[pageId]) || null;
   const xhs = readXhs(pageId);

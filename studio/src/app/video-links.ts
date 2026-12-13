@@ -20,14 +20,14 @@ export function videoPlatform(url: string): string {
   const host = new URL(url).hostname.toLowerCase();
   const belongs = (domain:string) => host === domain || host.endsWith(`.${domain}`);
   if (belongs('douyin.com') || belongs('iesdouyin.com')) return '抖音';
-  if (belongs('xiaohongshu.com') || belongs('xhslink.com')) return '小红书';
+  if (belongs('xiaohongshu.com') || belongs('xhslink.com') || belongs('rednote.com')) return '小红书';
   if (belongs('bilibili.com') || belongs('b23.tv')) return '哔哩哔哩';
   if (belongs('youtube.com') || belongs('youtu.be')) return 'YouTube';
   return host.replace(/^www\./,'');
 }
 export function recognizableVideo(url: string): boolean {
   const parsed = new URL(url); const host = parsed.hostname.toLowerCase();
-  const sites = ['douyin.com','iesdouyin.com','xiaohongshu.com','xhslink.com','bilibili.com','b23.tv','youtube.com','youtu.be'];
+  const sites = ['douyin.com','iesdouyin.com','xiaohongshu.com','xhslink.com','rednote.com','bilibili.com','b23.tv','youtube.com','youtu.be'];
   return sites.some(domain => host === domain || host.endsWith(`.${domain}`)) || /\.(mp4|webm|mov|m4v|mkv|m3u8)$/i.test(parsed.pathname);
 }
 export function taskTitle(url:string) { return `正在导入 · ${videoPlatform(url)}`; }

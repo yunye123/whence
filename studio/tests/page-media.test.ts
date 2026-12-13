@@ -37,6 +37,12 @@ test('xiaohongshu video uses the page stream and an image note uses every pictur
   assert.equal(chooseXhs({ id: 'many', type: 'normal', title: '多图', images: many }, 'many')?.images?.length, 19);
   assert.equal(images?.description, undefined);
   assert.equal(publicMediaUrl('小红书', 'http://127.0.0.1/a.webp'), undefined);
+  assert.equal(publicMediaUrl('小红书', 'http://sns-web-i10.rednotecdn.com/a.jpg'), 'https://sns-web-i10.rednotecdn.com/a.jpg');
+  const rednote = chooseXhs({
+    id: '6affa819000000002a038994', type: 'normal', title: '研读', author: '学语论文充电站', desc: '正文',
+    images: [{ url: 'http://sns-web-i10.rednotecdn.com/1.jpg' }],
+  }, '6affa819000000002a038994');
+  assert.deepEqual(rednote?.images, [{ url: 'https://sns-web-i10.rednotecdn.com/1.jpg' }]);
 });
 
 test('wrapped picture text becomes paragraphs without decoration noise', () => {
@@ -60,4 +66,63 @@ test('the page script can see the same addresses the download plugin reads', () 
   assert.equal('/explore/6a9286630000000025026294'.match(pageId)?.[1], '6a9286630000000025026294');
   assert.equal('/discovery/item/6a9286630000000025026294'.match(pageId)?.[1], '6a9286630000000025026294');
   assert.equal(douyinBootstrap.includes('cookie'), false);
+});
+
+test('pageCaptureScript reads mobile rednote H5 state for both image and video notes', () => {
+  const run = (pathname: string, state: unknown) => {
+    const fn = new Function('window', 'location', `${pageCaptureScript}\nreturn { pageId, xhs };`);
+    return fn({ __INITIAL_STATE__: state }, { pathname, href: `https://www.rednote.com${pathname}` }) as { pageId: string; xhs: ReturnType<typeof chooseXhs> extends undefined ? never : Record<string, unknown> | null };
+  };
+  const imageResult = run('/discovery/item/6affa819000000002a038994', {
+    noteData: {
+      data: {
+        noteData: {
+          noteId: '6affa819000000002a038994',
+          type: 'normal',
+          title: '文本研读',
+          desc: '论文笔记',
+          user: { nickName: '学语论文充电站' },
+          imageList: [{
+            url: 'http://sns-web-i10.rednotecdn.com/fallback.jpg',
+            infoList: [
+              { imageScene: 'H5_PRV', url: 'http://sns-web-i10.rednotecdn.com/thumb.jpg' },
+              { imageScene: 'H5_DTL', url: 'http://sns-web-i10.rednotecdn.com/full.jpg' },
+            ],
+          }],
+        },
+      },
+    },
+  });
+  assert.equal(imageResult.pageId, '6affa819000000002a038994');
+  const chosenImages = chooseXhs(imageResult.xhs as never, imageResult.pageId);
+  assert.equal(chosenImages?.kind, 'images');
+  assert.equal(chosenImages?.author, '学语论文充电站');
+  assert.deepEqual(chosenImages?.images, [{ url: 'https://sns-web-i10.rednotecdn.com/full.jpg' }]);
+
+  const videoResult = run('/discovery/item/6afd5b44000000002500b3e0', {
+    noteData: {
+      data: {
+        noteData: {
+          noteId: '6afd5b44000000002500b3e0',
+          type: 'video',
+          title: '示范课',
+          desc: '说明',
+          user: { nickName: '一起课件' },
+          video: {
+            media: {
+              stream: {
+                h266: [],
+                h265: [{ masterUrl: 'http://sns-v11.rednotecdn.com/h265.mp4', backupUrls: [] }],
+                h264: [{ masterUrl: 'http://sns-v11.rednotecdn.com/h264.mp4', backupUrls: ['http://sns-v27.rednotecdn.com/h264.mp4'] }],
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  const chosenVideo = chooseXhs(videoResult.xhs as never, videoResult.pageId);
+  assert.equal(chosenVideo?.kind, 'video');
+  assert.equal(chosenVideo?.author, '一起课件');
+  assert.equal(chosenVideo?.mediaUrl, 'https://sns-v11.rednotecdn.com/h264.mp4');
 });

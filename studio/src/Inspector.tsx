@@ -52,7 +52,7 @@ type ShellBoardActions = BoardActions & { revealCard?: (id: string) => void };
 const PLATFORM_HOSTS: [RegExp, string][] = [
   [/(?:^|\.)douyin\.com$|(?:^|\.)iesdouyin\.com$/, '抖音'], [/(?:^|\.)bilibili\.com$|(?:^|\.)b23\.tv$/, '哔哩哔哩'],
   [/(?:^|\.)youtube\.com$|(?:^|\.)youtu\.be$/, 'YouTube'], [/(?:^|\.)x\.com$|(?:^|\.)twitter\.com$/, 'X'],
-  [/(?:^|\.)xiaohongshu\.com$|(?:^|\.)xhslink\.com$/, '小红书'], [/(?:^|\.)kuaishou\.com$/, '快手'],
+  [/(?:^|\.)xiaohongshu\.com$|(?:^|\.)xhslink\.com$|(?:^|\.)rednote\.com$/, '小红书'], [/(?:^|\.)kuaishou\.com$/, '快手'],
   [/(?:^|\.)weixin\.qq\.com$/, '公众号'], [/(?:^|\.)vimeo\.com$/, 'Vimeo'],
 ];
 /** A platform name for header meta; site names only, never the shape of a provenance tag (§6.7). */

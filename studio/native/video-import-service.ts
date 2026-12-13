@@ -326,7 +326,7 @@ export class VideoImportService {
       if (imported.kind !== 'image') throw new Error('链接取得的文件不是图片。');
       assets.push({ ...imported, id: randomUUID(), sourceId: source.id, name: `${downloaded.source.title || task.platform} ${index + 1}`.slice(0, 500), createdAt: now() });
     }
-    const title = String(downloaded.source.title || `${task.platform}图文`).replace(/\s*[-–|]\s*(抖音|小红书).*$/, '').trim().slice(0, 500) || `${task.platform}图文`;
+    const title = String(downloaded.source.title || `${task.platform}图文`).replace(/\s*[-–|]\s*(抖音|小红书|rednote).*$/i, '').trim().slice(0, 500) || `${task.platform}图文`;
     const author = String(downloaded.source.author || '').trim().slice(0, 500);
     const description = downloaded.description?.trim().slice(0, 20_000);
     const body = imageNoteText({ ...(author ? { author } : {}), ...(description ? { description } : {}), pages });

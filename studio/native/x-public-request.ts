@@ -2,7 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { request as httpsRequest, type RequestOptions } from 'node:https';
 import type { ClientRequest, IncomingMessage } from 'node:http';
-import { isPublicIp } from './public-http';
+import { isAllowedResolvedAddress, isPublicIp } from './public-http';
 
 export type XResourcePurpose = 'metadata' | 'image' | 'video';
 export interface XPublicRequestOptions {
@@ -63,7 +63,7 @@ export async function openXPublicResponse(value: string, options: XPublicRequest
       if (signal.aborted) throw abortError();
       const url = validateXResourceUrl(current, options.purpose);
       const addresses = await withXAbort((options.lookup || (host => dnsLookup(host, { all: true })))(url.hostname), signal);
-      if (!addresses.length || addresses.some(item => !isPublicXAddress(item.address) || ![4, 6].includes(item.family) || isIP(item.address) !== item.family)) throw new Error('X 内容地址指向非公开网络，已停止访问。');
+      if (!addresses.length || addresses.some(item => !isAllowedResolvedAddress(url.hostname, item.address) || ![4, 6].includes(item.family) || isIP(item.address) !== item.family)) throw new Error('X 内容地址指向非公开网络，已停止访问。');
       const proxy = options.proxyTransport || (!options.request ? await configuredProxy(url, signal) : undefined);
       const headers = { 'User-Agent': 'Mozilla/5.0 FIELD/0.1', Accept: options.purpose === 'metadata' ? 'application/json' : options.purpose === 'image' ? 'image/jpeg,image/png,image/gif,image/webp' : 'video/mp4,application/octet-stream', 'Accept-Encoding': 'identity' };
       let status: number, location: string | undefined, mime: string, encoding: string, contentLength: number;

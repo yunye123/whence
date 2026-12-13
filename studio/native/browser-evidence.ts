@@ -1,4 +1,4 @@
-const mediaDomains = (platform: string) => platform === '抖音' ? ['douyinvod.com'] : platform === '小红书' ? ['xhscdn.com', 'xiaohongshu.com'] : [];
+const mediaDomains = (platform: string) => platform === '抖音' ? ['douyinvod.com'] : platform === '小红书' ? ['xhscdn.com', 'xiaohongshu.com', 'rednotecdn.com', 'rednote.com'] : [];
 const hostMatches = (host: string, domain: string) => host === domain || host.endsWith('.' + domain);
 
 /**

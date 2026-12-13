@@ -62,7 +62,7 @@ const PLATFORMS: Array<[RegExp, string]> = [
   [/(?:^|\.)(?:douyin|iesdouyin)\.com$/, '抖音'],
   [/(?:^|\.)(?:bilibili\.com|b23\.tv)$/, '哔哩哔哩'],
   [/(?:^|\.)(?:youtube\.com|youtu\.be)$/, 'YouTube'],
-  [/(?:^|\.)(?:xiaohongshu\.com|xhslink\.com)$/, '小红书'],
+  [/(?:^|\.)(?:xiaohongshu\.com|xhslink\.com|rednote\.com)$/, '小红书'],
   [/(?:^|\.)(?:kuaishou\.com|gifshow\.com)$/, '快手'],
   [/(?:^|\.)weibo\.(?:com|cn)$/, '微博'],
   [/(?:^|\.)(?:x\.com|twitter\.com)$/, 'X'],

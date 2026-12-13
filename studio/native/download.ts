@@ -84,7 +84,7 @@ export function normalizeVideoInput(input: string): VideoInput {
     platform = '抖音'; identity = url.pathname.match(/\/(?:video|note)\/(\d+)/)?.[1] || url.searchParams.get('modal_id') || '';
     if (identity) { url.hostname = 'www.douyin.com'; url.pathname = `/video/${identity}`; url.search = ''; }
     else if (!domainIs(host, 'v.douyin.com')) throw new Error('请复制具体视频的分享链接，主页或直播链接暂不能导入。');
-  } else if (domainIs(host, 'xiaohongshu.com') || domainIs(host, 'xhslink.com')) {
+  } else if (domainIs(host, 'xiaohongshu.com') || domainIs(host, 'xhslink.com') || domainIs(host, 'rednote.com')) {
     platform = '小红书'; identity = url.pathname.match(/\/(?:explore|discovery\/item|search_result)\/([a-f\d]+)/i)?.[1] || '';
     if (identity) { url.hostname = 'www.xiaohongshu.com'; url.pathname = `/explore/${identity}`; }
     else if (!domainIs(host, 'xhslink.com')) throw new Error('请复制具体视频笔记的分享链接，主页链接暂不能导入。');

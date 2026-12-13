@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeVideoInput, isPublicAddress, downloadErrorMessage } from '../native/download';
+import { isAllowedResolvedAddress } from '../native/public-http';
 
 test('extracts complete Chinese share text and retains Xiaohongshu security token', () => {
   const input = '发现一个好视频！ https://www.xiaohongshu.com/discovery/item/674051740000000007027a15?xsec_token=abc%2B123%3D&xsec_source=app_share ，复制打开';
@@ -10,6 +11,10 @@ test('extracts complete Chinese share text and retains Xiaohongshu security toke
   assert.match(parsed.url, /\/explore\/674051740000000007027a15/);
   assert.equal(parsed.originalText, input);
   assert.equal(parsed.key, '小红书:674051740000000007027a15');
+  const rednote = normalizeVideoInput('https://www.rednote.com/discovery/item/6affa819000000002a038994?xsec_token=ABW%3D&xsec_source=pc_share');
+  assert.equal(rednote.platform, '小红书');
+  assert.equal(rednote.key, '小红书:6affa819000000002a038994');
+  assert.match(rednote.url, /\/explore\/6affa819000000002a038994\?xsec_token=ABW%3D/);
 });
 
 test('normalizes three platform short links and individual Bilibili pages', () => {
@@ -32,4 +37,21 @@ test('uses actionable language for upstream access restrictions', () => {
   assert.match(downloadErrorMessage(new Error('No video formats found'), '小红书'), /需要登录或是图文/);
   assert.match(downloadErrorMessage(new Error('spawn python ENOENT'), '抖音'), /侧栏「本机工具」/);
   assert.equal(normalizeVideoInput('https://cdn.example.org/clip.mp4?signature=123').platform, '视频直链');
+});
+
+test('allows local TUN Fake-IP handles only for public hostnames when a 198.18/15 TUN interface exists', () => {
+  const withoutTun = {
+    WLAN: [{ address: '192.168.50.10', netmask: '255.255.255.0', family: 'IPv4' as const, mac: '00:00:00:00:00:00', internal: false, cidr: '192.168.50.10/24' }],
+  };
+  const withTun = {
+    ...withoutTun,
+    Meta: [{ address: '198.18.0.1', netmask: '255.255.0.0', family: 'IPv4' as const, mac: '00:00:00:00:00:00', internal: false, cidr: '198.18.0.1/16' }],
+  };
+  assert.equal(isAllowedResolvedAddress('sns-web-i10.rednotecdn.com', '198.18.1.254', withoutTun), false);
+  assert.equal(isAllowedResolvedAddress('sns-web-i10.rednotecdn.com', '198.18.1.254', withTun), true);
+  assert.equal(isAllowedResolvedAddress('sns-web-i10.rednotecdn.com', '198.18.0.1', withTun), false);
+  assert.equal(isAllowedResolvedAddress('198.18.1.254', '198.18.1.254', withTun), false);
+  assert.equal(isAllowedResolvedAddress('printer.local', '198.18.1.254', withTun), false);
+  assert.equal(isAllowedResolvedAddress('sns-web-i10.rednotecdn.com', '127.0.0.1', withTun), false);
+  assert.equal(isAllowedResolvedAddress('sns-web-i10.rednotecdn.com', '192.168.50.10', withTun), false);
 });

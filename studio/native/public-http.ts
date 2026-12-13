@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 
 /**
  * Parse a canonical or compressed IPv6 literal into 8 exact 16-bit words.
@@ -98,6 +99,39 @@ export function isPublicHostOrIp(address: string): boolean {
     && !host.endsWith('.home.arpa');
 }
 
+function isBenchmarkingIpv4(address: string): boolean {
+  if (isIP(address) !== 4) return false;
+  const [a, b] = address.split('.').map(Number);
+  return a === 198 && (b === 18 || b === 19);
+}
+
+/**
+ * Check whether a DNS-resolved IP is safe to connect to for a validated public hostname.
+ * Standard public IPs are always allowed. When the machine runs a local TUN proxy in
+ * Fake-IP mode (a non-internal 198.18.0.0/15 interface), public DNS hostnames resolve
+ * to non-local Fake-IP handles in 198.18.0.0/15; literal IPs, local names, and any local
+ * interface address (including the TUN gateway itself) remain rejected.
+ */
+export function isAllowedResolvedAddress(
+  hostname: string,
+  address: string,
+  interfaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces(),
+): boolean {
+  if (isPublicIp(address)) return true;
+  const cleanHost = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (isIP(cleanHost) !== 0 || !isPublicHostOrIp(cleanHost)) return false;
+  if (!isBenchmarkingIpv4(address)) return false;
+  let hasTunInterface = false;
+  for (const entries of Object.values(interfaces)) {
+    for (const entry of entries || []) {
+      if (entry.family !== 'IPv4' || entry.internal) continue;
+      if (entry.address === address) return false;
+      if (isBenchmarkingIpv4(entry.address)) hasTunInterface = true;
+    }
+  }
+  return hasTunInterface;
+}
+
 export interface PinnedRequestOptions {
   validateUrl: (value: string) => URL;
   headers: Record<string, string>;
@@ -125,8 +159,9 @@ export async function openPinnedPublicResponse(
   for (let redirects = 0; redirects <= maxRedirects; redirects++) {
     if (options.signal?.aborted) throw options.messages.aborted?.() ?? Object.assign(new Error('任务已取消'), { name: 'AbortError' });
     const url = options.validateUrl(current);
-    const addresses = await dnsLookup(url.hostname.replace(/^\[|\]$/g, ''), { all: true });
-    if (!addresses.length || addresses.some(item => !isPublicIp(item.address))) {
+    const hostname = url.hostname.replace(/^\[|\]$/g, '');
+    const addresses = await dnsLookup(hostname, { all: true });
+    if (!addresses.length || addresses.some(item => !isAllowedResolvedAddress(hostname, item.address))) {
       throw new Error(options.messages.nonPublic);
     }
     const selected = addresses.find(item => item.family === 4) || addresses[0];
