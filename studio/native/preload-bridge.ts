@@ -31,7 +31,10 @@ export function exposeVideoImports(): void {
   contextBridge.exposeInMainWorld('fieldPdf', pdf);
   const xImports: FieldXImportsAPI = { resolve: input => request('studio:x-import-resolve', input), cancel: requestId => request('studio:x-import-cancel', requestId) };
   contextBridge.exposeInMainWorld('fieldXImports', xImports);
-  const translate: FieldTranslateAPI = { translate: input => request('studio:translate-english', input) as ReturnType<FieldTranslateAPI['translate']> };
+  const translate: FieldTranslateAPI = {
+    translate: input => request('studio:translate-english', input),
+    scanPictures: images => request('studio:scan-pictures', images),
+  };
   contextBridge.exposeInMainWorld('fieldTranslate', translate);
   const translationSettings: FieldTranslationSettingsAPI = {
     read: () => request('studio:translation-settings-read') as ReturnType<FieldTranslationSettingsAPI['read']>,

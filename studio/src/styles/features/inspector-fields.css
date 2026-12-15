@@ -124,6 +124,15 @@
     overflow-wrap: anywhere;
   }
   .inspector-translation__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4); }
+  .translated-picture { position: relative; display: block; margin: 10px 0; }
+  .translated-picture .md-figure { width: 100%; height: auto; border-radius: 8px; margin: 0; }
+  .translated-picture button {
+    position: absolute; top: 6px; right: 6px; padding: 4px 9px; border-radius: 20px;
+    color: white; background: rgb(20 20 20 / 80%); border: 1px solid rgb(255 255 255 / 35%);
+    font: var(--type-meta); cursor: pointer; opacity: 0;
+  }
+  .translated-picture:hover button, .translated-picture button:focus-visible { opacity: 1; }
+  @media (hover: none) { .translated-picture button { opacity: 1; } }
   .inspector-translation__hint, .inspector-translation__status { margin: 0; color: var(--fg-3); font: var(--type-meta); }
 
   /* A pinned draft stays on the right. The left column sits against it, and hides while writing is full screen. */

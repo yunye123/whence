@@ -17,6 +17,7 @@ import { translateEnglish, translationSettingsFromEnv } from '../src/english-tra
 import { clearTranslationSettings, describeTranslationSettings, readStoredTranslationSettings, resolveTranslationSettings, writeTranslationSettings, type TranslationCipher, type TranslationSettingsResponse } from './translation-settings';
 import { clearMediaTools, parseMediaTools, readMediaTools, writeMediaTools, type MediaToolSettings, type MediaToolsResponse, type MediaToolsStatus } from './media-tools';
 import { fetchWebPage } from './web-page';
+import { scanPictures } from './picture-ocr';
 
 async function loadExtractWebArticle(): Promise<(html: string, url: string) => unknown> {
   // In the bundled Electron dist-native directory, load the lazily split CJS chunk on first web import
@@ -173,6 +174,7 @@ export function rejectManagedLibrary(directory: string): void {
 export function register(handle: IpcHandle, selectDirectory: (title: string) => Promise<string | undefined>): void {
   const { video, boards, x } = services();
   handle('translate-english', input => translateEnglish(input, translationClientOptions()));
+  handle('scan-pictures', scanPictures);
   handle('translation-settings-read', () => translationStatus());
   handle('translation-settings-save', (input: unknown) => withCurrentStatus(writeTranslationSettings(userDataDirectory, translationCipher(), input)));
   handle('translation-settings-clear', () => clearTranslationSettings(userDataDirectory, translationCipher(), !!translationSettingsFromEnv(process.env).apiKey));

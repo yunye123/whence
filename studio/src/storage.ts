@@ -525,6 +525,7 @@ export async function importBoard(file: File): Promise<Board> {
     if (node.data.mediaId) node.data.mediaId = mediaIds.get(node.data.mediaId)!;
     node.data.body = rewritePictureRefs(node.data.body, mediaIds);
     if (node.data.pictures) node.data.pictures = node.data.pictures.map(item => rewritePictureRefs(item, mediaIds));
+    if (node.data.translation) node.data.translation = rewritePictureRefs(node.data.translation, mediaIds);
     node.data.transcript?.forEach(line => { line.id = uid(); });
     node.data.draftVersions?.forEach(version => { version.id = uid(); version.body = remapSourceLinks(version.body, nodeIds); });
     if (node.data.videoImport) {

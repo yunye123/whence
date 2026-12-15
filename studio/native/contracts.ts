@@ -80,6 +80,7 @@ export interface FieldXImportsAPI {
   cancel(requestId: string): Promise<void>;
 }
 export interface FieldTranslateAPI {
+  scanPictures?(images: Uint8Array[]): Promise<(import('../src/picture-translation').PictureScan | null)[]>;
   translate(input: EnglishTranslationRequest): Promise<EnglishTranslationResult>;
 }
 /** Desktop translation key. `read` and the save result never include the key. */

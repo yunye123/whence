@@ -246,6 +246,40 @@ test('rows align by id, and a Latin source of twenty letters or more must come b
   assert.equal(short[0].text, 'OK');
 });
 
+test('long X posts fit the output budget and reassemble in full on the original link', async () => {
+  const body = Array.from({ length: 6 }, (_, i) => `Post ${i} @author #thread https://x.com/test ${'words '.repeat(565)}`.trim()).join('\n\n');
+  const data: CardData = { kind: 'link', title: 'Thread', sourceUrl: 'https://x.com/test/status/1', body };
+  const job = surfaceTranslation(data, 'link')!;
+  const sent: string[] = [];
+  const result = await translateEnglish(job, {
+    apiKey: KEY, baseUrl: 'https://example.test', model: 'mock',
+    fetch: async (_url, init) => {
+      const { messages, max_tokens } = JSON.parse(init.body);
+      const rows: { id: string; text: string }[] = JSON.parse(messages[1].content).segments;
+      sent.push(...rows.map(row => row.text));
+      const output = JSON.stringify({ segments: rows.map(row => ({
+        id: row.id, text: row.text.slice(0, 6) + '译'.repeat(Math.ceil(row.text.length * 0.45)),
+      })) });
+      return chat(output.slice(0, max_tokens));
+    },
+  });
+  assert.ok(result.ok, result.error);
+  assert.deepEqual(sent, body.split('\n\n'));
+  const patch = applySurfaceTranslation(data, 'link', [{ ...result.segments[0], source: body }]);
+  assert.deepEqual(patch, { translation: sent.map(text => text.slice(0, 6) + '译'.repeat(Math.ceil(text.length * 0.45))).join('\n\n') });
+});
+
+test('a length-limited completion never saves a partial translation, even with closed JSON', async () => {
+  const result = await translateEnglish(sample, {
+    apiKey: KEY, baseUrl: 'https://example.test', model: 'mock',
+    fetch: async () => ({ ok: true, status: 200, json: async () => ({
+      choices: [{ finish_reason: 'length', message: { content: chinese([{ id: 's0' }]) } }],
+    }) }),
+  });
+  assert.equal(result.segments[0].text, '');
+  assert.match(result.error, /截断/);
+});
+
 test('paragraph breaks are rejoined, and a hard cut is not', async () => {
   const paragraph = `${'Word '.repeat(700)}\n\n${'Tail '.repeat(400)}`;
   const parts = splitTranslationText(paragraph);
@@ -256,7 +290,7 @@ test('paragraph breaks are rejoined, and a hard cut is not', async () => {
     { segments: [{ id: 'body', text: paragraph }], contentType: 'interfaceBatch', targetLanguage: 'zh' },
     { apiKey: KEY, baseUrl: 'https://example.test', model: 'unit-model', fetch: recorded([], chinese) },
   );
-  assert.match(translated.segments[0].text, /译s0\n\n译s1/);
+  assert.match(translated.segments[0].text, /译s0\n\n译s\d/);
 
   const hard = splitTranslationText('A'.repeat(5000));
   assert.equal(hard[0].text.length, 4000);
@@ -265,7 +299,7 @@ test('paragraph breaks are rejoined, and a hard cut is not', async () => {
     { segments: [{ id: 'body', text: 'A'.repeat(5000) }], contentType: 'interfaceBatch', targetLanguage: 'zh' },
     { apiKey: KEY, baseUrl: 'https://example.test', model: 'unit-model', fetch: recorded([], chinese) },
   );
-  assert.equal(joined.segments[0].text, hard.map((_part, index) => `译s${index}`).join(''));
+  assert.equal(joined.segments[0].text, '译s0译s0');
   assert.equal(joined.segments[0].text.includes('\n'), false);
 });
 
