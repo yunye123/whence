@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import {
   acceptTranslationUpdates, applySurfaceTranslation, surfaceTranslation, translationNotice,
   type SurfaceTranslation, type TranslationSurface, type TranslationUpdate,
@@ -8,40 +9,30 @@ import { requestTranslationSettings } from '../app/dialog-openers';
 import { articlePictures, inlinePicture, pictureCache, translatePictures, type PictureMap } from '../picture-translation';
 import { pictureMediaId } from '../storage';
 import { TranslatedPicture } from './TranslatedPicture';
+import { TranslatedReading } from './TextReading';
+import type { ReadingDocument } from './reading-markdown';
 
 type MediaUrl = (id?: string) => string | undefined;
 const emptyIds: string[] = [];
 
-function illustratedText(text: string, ids: string[], pictures: PictureMap, getMediaUrl?: MediaUrl) {
-  if (!ids.length) return text;
-  const parts = [];
-  const remaining = new Set(ids);
-  function figure(id: string, alt: string, key: number) {
-    const src = ids.includes(id) && getMediaUrl?.(id);
-    return src ? <TranslatedPicture key={key} src={src} alt={alt} picture={pictures.get(id)} /> : alt;
-  }
-  let start = 0;
-  for (const match of text.matchAll(inlinePicture)) {
-    const id = pictureMediaId(match[2])!;
-    parts.push(text.slice(start, match.index), figure(id, match[1], parts.length));
-    remaining.delete(id);
-    start = match.index + match[0].length;
-  }
-  parts.push(text.slice(start));
-  for (const id of remaining) parts.push(figure(id, '配图', parts.length));
-  return parts;
-}
+type ArticleView = {
+  document: ReadingDocument;
+  bodyRef: RefObject<HTMLDivElement | null>;
+  visible: boolean;
+  open: () => void;
+};
 
 /**
  * The one control that asks the desktop process to translate English into Chinese.
  * The request itself lives in english-translation.ts.
  */
 export function EnglishTranslation({
-  job, existing, readOnly = false, suspended = false, onTranslated, ids = emptyIds, getMediaUrl,
+  job, existing, readOnly = false, suspended = false, onTranslated, ids = emptyIds, getMediaUrl, article,
 }: {
   job: SurfaceTranslation | null;
   existing?: string;
   ids?: string[];
+  article?: ArticleView;
   getMediaUrl?: MediaUrl;
   readOnly?: boolean;
   suspended?: boolean;
@@ -66,7 +57,9 @@ export function EnglishTranslation({
       });
     return () => { cancelled = true; alive.current = false; };
   }, [ids]);
-  if (!job && !ids.length) return null;
+  // Keep the translation job mounted when the reader switches back to the original.
+  if (article && !article.visible && existing) return null;
+  if (!job && !ids.length && !existing) return null;
 
   const missing = job?.segments.filter(segment => !job.translatedIds.includes(segment.id)) ?? [];
   const sending = missing.length ? missing : job?.segments ?? [];
@@ -84,6 +77,7 @@ export function EnglishTranslation({
 
   const run = async () => {
     if (disabled) return;
+    if (article && !article.visible) article.open();
     const current = globalThis.window?.fieldTranslate;
     if (!current) {
       setStatus('翻译需要来处桌面版。');
@@ -127,25 +121,41 @@ export function EnglishTranslation({
     }
   };
 
-  return <div className={`inspector-translation${job?.surface === 'transcript' ? ' inspector-translation--transcript' : ''}`}>
-    {(existing?.trim() || [...pictures.values()].some(p => p.regions.some(r => r.zh))) && <details className="inspector-translation__result" open>
-      <summary>译文</summary>
-      <div className="inspector-translation__text" lang="zh-CN">{illustratedText(existing ?? '', ids, pictures, getMediaUrl)}</div>
-    </details>}
-    <div className="inspector-translation__actions">
-      <button type="button" className="btn btn--sm btn--line" disabled={disabled} title={title} aria-busy={running || undefined} onClick={() => void run()}>{action}</button>
-      {ids.length > 0 && <span className="inspector-translation__hint">{ids.length} 张配图 · 本机识图，仅发送文字翻译</span>}
-      {desktop && <button type="button" className="btn btn--sm btn--line" onClick={() => requestTranslationSettings()}>翻译密钥</button>}
-      {!desktop && <span className="inspector-translation__hint">需在桌面版配置密钥</span>}
+  const figure = (id: string | undefined, alt: string, key: string) => {
+    const src = id && ids.includes(id) && getMediaUrl?.(id);
+    return src && id ? <TranslatedPicture key={key} src={src} alt={alt} picture={pictures.get(id)} /> : alt;
+  };
+  const inline = new Set(Array.from(article?.document.text.matchAll(inlinePicture) ?? [], match => pictureMediaId(match[2])));
+  const hasPictures = [...pictures.values()].some(p => p.regions.some(r => r.zh));
+  return <>
+    {article?.visible && (existing || hasPictures) && <>
+      <TranslatedReading document={article.document} bodyRef={article.bodyRef}
+        figure={(ref, alt, key) => figure(pictureMediaId(ref), alt, key)} />
+      {ids.filter(id => !inline.has(id)).map(id => figure(id, '配图', id))}
+    </>}
+    <div className={`inspector-translation${job?.surface === 'transcript' ? ' inspector-translation--transcript' : ''}`}>
+      {!article && existing?.trim() && <details className="inspector-translation__result" open>
+        <summary>译文</summary>
+        <div className="inspector-translation__text" lang="zh-CN">{existing}</div>
+      </details>}
+      {article?.visible && !existing && !hasPictures && !status &&
+        <p className="inspector-translation__hint">{job ? '还没有中文译文。' : '还没有配图译文。'}</p>}
+      <div className="inspector-translation__actions">
+        <button type="button" className="btn btn--sm btn--line" disabled={disabled} title={title} aria-busy={running || undefined} onClick={() => void run()}>{action}</button>
+        {ids.length > 0 && <span className="inspector-translation__hint">{ids.length} 张配图 · 本机识图，仅发送文字翻译</span>}
+        {desktop && <button type="button" className="btn btn--sm btn--line" onClick={() => requestTranslationSettings()}>翻译密钥</button>}
+        {!desktop && <span className="inspector-translation__hint">需在桌面版配置密钥</span>}
+      </div>
+      {status && <p className="inspector-translation__status" role="status">{status}</p>}
     </div>
-    {status && <p className="inspector-translation__status" role="status">{status}</p>}
-  </div>;
+  </>;
 }
 
 export function TranslationForCard({
-  data, surface, nodeId, readOnly = false, suspended = false, showExisting = true, update, getMediaUrl,
+  data, surface, nodeId, readOnly = false, suspended = false, showExisting = true, update, getMediaUrl, article,
 }: {
   data: CardData;
+  article?: ArticleView;
   getMediaUrl?: MediaUrl;
   surface: TranslationSurface;
   nodeId: string;
@@ -160,6 +170,7 @@ export function TranslationForCard({
   dataRef.current = data;
   return <EnglishTranslation
     key={nodeId}
+    article={article}
     ids={ids}
     getMediaUrl={getMediaUrl}
     job={ids.length && !/[a-z]{2}/i.test(data.body.replace(inlinePicture, '')) ? null : surfaceTranslation(data, surface)}

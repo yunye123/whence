@@ -97,7 +97,9 @@ function partRuns(part: ReadingPart): InlineRun[] {
 
 const headingTag = (level: number) => (level <= 1 ? 'h2' : level === 2 ? 'h3' : level === 3 ? 'h4' : 'h5');
 
-function renderBlock(text: string, block: ReadingBlock, located: TextRange | null, traces: ReadingTrace[], hiddenHeading: number | null, shift = 0, markLabel?: string, getMediaUrl?: (id?: string) => string | undefined): ReactNode {
+type ArticleFigure = (ref: string, alt: string, key: string) => ReactNode;
+
+function renderBlock(text: string, block: ReadingBlock, located: TextRange | null, traces: ReadingTrace[], hiddenHeading: number | null, shift = 0, markLabel?: string, getMediaUrl?: (id?: string) => string | undefined, figure?: ArticleFigure): ReactNode {
   const key = `b${block.from}`;
   const local = traces.filter(trace => trace.from < block.to && trace.to > block.from);
   const pieces = (runs: InlineRun[]) => renderPieces(text, decorate(runs, located, local), key, markLabel);
@@ -112,7 +114,8 @@ function renderBlock(text: string, block: ReadingBlock, located: TextRange | nul
     }
     case 'paragraph': {
       const raw = text.slice(block.from, block.to);
-      const images = [...raw.matchAll(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g)].flatMap((match, index) => {
+      const images = [...raw.matchAll(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g)].flatMap<ReactNode>((match, index) => {
+        if (figure) return [figure(match[2], match[1], `${key}-img-${index}`)];
         const src = pictureSource(match[2], getMediaUrl);
         return src ? [<img key={`${key}-img-${index}`} className="md-figure" src={src} alt={match[1]} />] : [];
       });
@@ -180,7 +183,7 @@ function crossesBlocks(document: ReadingDocument, range: TextRange): boolean {
   return item(range.from) !== item(range.to - 1);
 }
 
-function renderDocument(document: ReadingDocument, located: TextRange | null, traces: ReadingTrace[], hiddenHeading: number | null, markLabel?: string, getMediaUrl?: (id?: string) => string | undefined): ReactNode[] {
+function renderDocument(document: ReadingDocument, located: TextRange | null, traces: ReadingTrace[], hiddenHeading: number | null, markLabel?: string, getMediaUrl?: (id?: string) => string | undefined, figure?: ArticleFigure): ReactNode[] {
   const { text, parts } = document;
   const flat = located && crossesBlocks(document, located)
     ? { from: blockAt(document, located.from)!.from, to: blockAt(document, located.to - 1)!.to }
@@ -199,9 +202,22 @@ function renderDocument(document: ReadingDocument, located: TextRange | null, tr
     }
     out.push(part.kind === 'gap'
       ? <span key={`g${part.from}`} className="md-mark md-gap" aria-hidden="true">{text.slice(part.from, part.to)}</span>
-      : renderBlock(text, part, located, traces, hiddenHeading, shift, markLabel, getMediaUrl));
+      : renderBlock(text, part, located, traces, hiddenHeading, shift, markLabel, getMediaUrl, figure));
   }
   return out;
+}
+
+/** Chinese offsets cannot be used as source anchors. Share the typography, without source selection handlers. */
+export function TranslatedReading({ document, bodyRef, figure }: {
+  document: ReadingDocument;
+  bodyRef: RefObject<HTMLDivElement | null>;
+  figure: ArticleFigure;
+}) {
+  return <div className="reading-surface" lang="zh-CN">
+    <div ref={bodyRef} className="inspector-reading-body" role="document" aria-label="中文阅读正文" tabIndex={0}>
+      {renderDocument(document, null, [], null, undefined, undefined, figure)}
+    </div>
+  </div>;
 }
 
 interface ReadingBodyProps {

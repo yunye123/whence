@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
+import { createElement, createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import TextReading from '../src/inspector/TextReading';
+import { TranslationForCard } from '../src/inspector/EnglishTranslation';
 import type { ReadingTrace } from '../src/inspector/TextReading';
 import { adjacentSentence, isBlockPart, parseReadingDocument, trimToVisible } from '../src/inspector/reading-markdown';
 import { offsetOfPoint, pointAtOffset } from '../src/inspector/reading-selection';
@@ -11,6 +12,26 @@ import { duplicateTitleFrom, readsByDefault } from '../src/inspector/TextSourceS
 import { paragraphIndexAt } from '../src/source-location';
 import { attr, descendants, getByLabel, hasClass, parseMarkup, queryAll, textContent } from './helpers/markup';
 import type { MarkupElement, MarkupNode } from './helpers/markup';
+
+test('article translation occupies its own reading view, preserving Markdown and local images', () => {
+  const picture = '![配图](field-picture:local:1)';
+  const data = {
+    kind: 'link' as const, title: 'Example', body: 'First sentence.\n\n' + picture,
+    translation: '## 标题\n\n中文段落。\n\n' + picture + '\n\n![外部图](https://example.test/image.png)',
+  };
+  const render = (visible: boolean) => renderToStaticMarkup(createElement(TranslationForCard, {
+    data, nodeId: 'post', surface: 'link', update: () => false,
+    getMediaUrl: id => id === 'local' ? 'blob:example' : undefined,
+    article: { visible, document: parseReadingDocument(data.translation), bodyRef: createRef<HTMLDivElement>(), open: () => {} },
+  }));
+  assert.equal(render(false), '');
+  const html = render(true);
+  assert.match(html, /aria-label="中文阅读正文"/);
+  assert.match(html, /<h2[^>]*>.*标题/);
+  assert.match(html, /中文段落/);
+  assert.match(html, /<img[^>]*src="blob:example"/);
+  assert.doesNotMatch(html, /<details|First sentence|src="https:|reading-selection-bar/);
+});
 
 // K9-13 / PR-M2: the reading view renders Markdown, but `.inspector-reading-body` keeps every source character
 // (syntax in hidden spans, paragraph numbers as pseudo-elements). These tests pin that contract for real-world

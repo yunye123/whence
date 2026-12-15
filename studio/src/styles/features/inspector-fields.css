@@ -124,6 +124,7 @@
     overflow-wrap: anywhere;
   }
   .inspector-translation__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4); }
+  .inspector-translation__actions .inspector-translation__hint { order: 1; flex-basis: 100%; }
   .translated-picture { position: relative; display: block; margin: 10px 0; }
   .translated-picture .md-figure { width: 100%; height: auto; border-radius: 8px; margin: 0; }
   .translated-picture button {

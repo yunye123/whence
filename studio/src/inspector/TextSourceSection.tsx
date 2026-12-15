@@ -23,6 +23,8 @@ import { formatCount } from './draft-text';
 import type { PatchCard, SourceReveal, TextRange, TextSelection } from './shared';
 import { TranslationForCard } from './EnglishTranslation';
 import { pictureSource } from '../pictures';
+import { englishSourceText } from '../english-translation';
+import { articlePictures } from '../picture-translation';
 
 /** Optional App action (integration request inspector-shell / inspector-reading): bring a card into view. */
 type RevealBoard = BoardActions & { revealCard?: (id: string) => void };
@@ -113,11 +115,20 @@ export default function TextSourceSection({
   const layout = useInspectorLayout();
   const nodeId = nodeIdProp ?? board.inspectedId ?? '';
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [chineseId, setChineseId] = useState<string | null>(null);
+  const bilingual = useMemo(() => !!data.translation?.trim() || englishSourceText(normalizedBody) || articlePictures(data).length > 0,
+    [data.translation, normalizedBody, data.pictures, data.kind]);
+  const chinese = reading && bilingual && chineseId === nodeId && !sourceReveal;
+  useLayoutEffect(() => {
+    if (!reading || sourceReveal || !bilingual || chineseId !== nodeId) setChineseId(null);
+  }, [reading, sourceReveal, bilingual, chineseId, nodeId]);
+  const translated = useMemo(() => parseReadingDocument((data.translation ?? '').replace(/\r\n?/g, '\n')), [data.translation]);
   const document = useMemo(() => parseReadingDocument(normalizedBody), [normalizedBody]);
   const hiddenHeading = useMemo(() => duplicateTitleFrom(document, data.title), [document, data.title]);
   /** Contents without the hidden duplicate title (one object per text and title, so the contents never re-subscribe). */
   const headings = useMemo(() => (hiddenHeading === null ? document : { ...document, headings: document.headings.filter(heading => heading.blockFrom !== hiddenHeading) }), [document, hiddenHeading]);
-  const characters = useMemo(() => Array.from(plainMarkdown(normalizedBody).replace(/\s+/g, '')).length, [normalizedBody]);
+  const visibleText = chinese ? translated.text : normalizedBody;
+  const characters = useMemo(() => Array.from(plainMarkdown(visibleText).replace(/\s+/g, '')).length, [visibleText]);
 
   // PR-M1 until the shell opens text materials in reading itself: switch once on the first visit of this card.
   const defaulted = useRef(false);
@@ -299,12 +310,41 @@ export default function TextSourceSection({
   }, [editorRef]);
 
   // The left column stays while editing too, so switching 阅读 / 编辑 never shifts the article sideways.
-  const showLead = layout === 'reading' && !!normalizedBody && (document.headings.length > 0 || excerpts.length > 0 || characters >= 1200);
+  const contents = chinese ? translated : headings;
+  const visibleExcerpts = chinese ? [] : excerpts;
+  const showLead = layout === 'reading' && !!visibleText && (contents.headings.length > 0 || visibleExcerpts.length > 0 || characters >= 1200);
+  const switchView = (view: 'original' | 'chinese' | 'edit') => {
+    if (view === 'chinese') {
+      setSourceReveal(null);
+      setChosenSourceMatch(null);
+      reportSelection(null);
+      window.getSelection()?.removeAllRanges();
+      setChineseId(nodeId);
+      // No restoration of original textarea offsets into the translated document.
+      setReading(true);
+    } else {
+      setChineseId(null);
+      changeReadingMode(view === 'original');
+    }
+  };
+  const switchWithArrow = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+    const index = buttons.indexOf(event.target as HTMLButtonElement);
+    const next = event.key === 'ArrowRight' ? index + 1 : event.key === 'ArrowLeft' ? index - 1
+      : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1;
+    if (index < 0 || !buttons[next]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    buttons[next].click();
+    buttons[next].focus({ preventScroll: true });
+  };
   const toolbar = <div className="inspector-reading-toolbar" role="group" aria-label="资料阅读工具">
-    {showLead && <ReadingLeadPopover document={headings} excerpts={excerpts} characters={characters} bodyRef={bodyRef} onJump={reading ? undefined : jumpInEditor} />}
-    <div className="seg inspector-reading-switch" role="group" aria-label="正文查看方式">
-      <button type="button" className="seg__item" aria-pressed={reading} onPointerDown={keepEditorFocus} onClick={() => changeReadingMode(true)}>阅读</button>
-      <button type="button" className="seg__item" aria-pressed={!reading} onPointerDown={keepEditorFocus} onClick={() => changeReadingMode(false)}>编辑</button>
+    {showLead && <ReadingLeadPopover document={contents} excerpts={visibleExcerpts} characters={characters} bodyRef={bodyRef} onJump={reading ? undefined : jumpInEditor} />}
+    <div className="seg inspector-reading-switch" role="group" aria-label="正文查看方式" onKeyDown={switchWithArrow}>
+      <button type="button" className="seg__item" aria-pressed={reading && !chinese} onPointerDown={keepEditorFocus} onClick={() => switchView('original')}>{bilingual ? '原文' : '阅读'}</button>
+      {bilingual && <button type="button" className="seg__item" aria-pressed={chinese} onPointerDown={keepEditorFocus} onClick={() => switchView('chinese')}>中文</button>}
+      <button type="button" className="seg__item" aria-pressed={!reading} onPointerDown={keepEditorFocus} onClick={() => switchView('edit')}>编辑</button>
     </div>
     {layout !== 'reading' && characters > 0 && <span className="inspector-reading-count"><span className="tabular">{formatCount(characters)}</span> 字</span>}
   </div>;
@@ -346,10 +386,10 @@ export default function TextSourceSection({
       // Located: one short line in the sticky header instead of a pill over the first line of text (INSP-05).
       ? <InspectorSlot name="header-meta" fallback={notice}>{notice}</InspectorSlot>
       : notice)}
-    {gallery.length > 0 && <div className="inspector-note-gallery">
+    {!chinese && gallery.length > 0 && <div className="inspector-note-gallery">
       {gallery.map((src, index) => <img key={`${src}:${index}`} src={src} alt={`${data.title || '笔记'}，第 ${index + 1} 张，共 ${gallery.length} 张`} />)}
     </div>}
-    {reading ? normalizedBody ? <TextReading
+    {chinese ? null : reading ? normalizedBody ? <TextReading
       document={document}
       range={sourceRange ?? null}
       traces={traces}
@@ -390,7 +430,9 @@ export default function TextSourceSection({
       placeholder="粘贴一段资料，或写下值得留下的想法……"
       spellCheck={false}
     />}
-    {(data.kind === 'note' || data.kind === 'link') && <TranslationForCard data={data} getMediaUrl={board.getMediaUrl} surface={data.kind === 'link' ? 'link' : 'note'} nodeId={nodeId} readOnly={!!board.readOnly} update={(_id, next) => patch(next)} />}
-    {showLead && <InspectorSlot name="lead"><ReadingLead document={headings} excerpts={excerpts} characters={characters} bodyRef={bodyRef} onJump={reading ? undefined : jumpInEditor} /></InspectorSlot>}
+    {(data.kind === 'note' || data.kind === 'link') && <TranslationForCard data={data} getMediaUrl={board.getMediaUrl}
+      article={{ visible: chinese, document: translated, bodyRef, open: () => switchView('chinese') }}
+      surface={data.kind === 'link' ? 'link' : 'note'} nodeId={nodeId} readOnly={!!board.readOnly} update={(_id, next) => patch(next)} />}
+    {showLead && <InspectorSlot name="lead"><ReadingLead document={contents} excerpts={visibleExcerpts} characters={characters} bodyRef={bodyRef} onJump={reading ? undefined : jumpInEditor} /></InspectorSlot>}
   </section>;
 }
